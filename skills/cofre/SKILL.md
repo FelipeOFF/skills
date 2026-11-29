@@ -24,6 +24,7 @@ Com um argumento só, rode `sh "<pasta desta skill>/scripts/cofre.sh" "<cofre>"`
    sh "<pasta desta skill>/scripts/cofre.sh" "<cofre>" "<op://...>" ["<título>"]
    ```
    Ele cria o cofre se não existir e reaproveita o que já existe com o mesmo nome. Depois copia o segredo para um item do cofre (atualiza se já houver um com o mesmo título), cria uma vez a Service Account só de leitura e guarda o token dela no Chaveiro.
+   Se a referência já aponta para o próprio cofre (`op://<cofre>/<item>/<campo>`), nada é copiado: o script confere que o item existe, reaproveita a referência como está e dá à variável o nome do item.
 2. O 1Password pode pedir a digital ou a senha nesta execução. É a única vez: depois, o acesso sai do Chaveiro sem pergunta.
 3. Mostre ao usuário o que o script imprimiu: a variável, a referência `op://` nova, o template e o comando de uso.
 4. Para usar o segredo depois, rode o comando dentro do `cofre-run`, que o script instala em `~/.local/bin`:
