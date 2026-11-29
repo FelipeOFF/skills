@@ -30,9 +30,11 @@ slug="$(printf '%s' "$vault" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+
 path="${ref#op://}"
 src_item="$(printf '%s' "$path" | cut -d/ -f2)"
 field="$(basename "$path")"
-[ -n "$title" ] || title="$src_item"
 env_name="$(printf '%s' "$field" | tr '[:lower:]' '[:upper:]' | sed -E 's/[^A-Z0-9]+/_/g; s/^_+//; s/_+$//')"
 [ -n "$env_name" ] || env_name="SECRET"
+title_given=1
+[ -n "$title" ] || { title="$src_item"; title_given=0; }
+source_note="Copiado de $ref"
 
 kc_account="cofre"
 kc_service="op-service-account-$slug"
@@ -51,14 +53,22 @@ else
 fi
 
 # 2. Segredo: lido e gravado sem passar pela saída.
+# Sem título explícito, um item de mesmo nome vindo de outra referência não é
+# sobrescrito: o segredo novo ganha um item próprio, com o nome do campo.
+if [ "$title_given" = 0 ] && op item get "$title" --vault "$vault" >/dev/null 2>&1; then
+  existing_note="$(op item get "$title" --vault "$vault" --fields label=notesPlain 2>/dev/null || true)"
+  [ "$existing_note" = "$source_note" ] || title="$src_item - $env_name"
+fi
+# A referência op:// só aceita letras, números, espaço, ponto, hífen e sublinhado.
+title="$(printf '%s' "$title" | sed -E 's/[^A-Za-z0-9 ._-]+/-/g')"
 value="$(op read "$ref")" || die "não consegui ler $ref"
 [ -n "$value" ] || die "a referência $ref está vazia"
 if op item get "$title" --vault "$vault" >/dev/null 2>&1; then
-  op item edit "$title" --vault "$vault" "credential=$value" >/dev/null
+  op item edit "$title" --vault "$vault" "credential=$value" "notesPlain=$source_note" >/dev/null
   echo "cofre: item \"$title\" atualizado"
 else
   op item create --vault "$vault" --category "API Credential" --title "$title" \
-    "credential[password]=$value" "notesPlain=Copiado de $ref" >/dev/null
+    "credential[password]=$value" "notesPlain=$source_note" >/dev/null
   echo "cofre: item \"$title\" criado"
 fi
 unset value
