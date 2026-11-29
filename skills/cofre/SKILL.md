@@ -5,9 +5,17 @@ description: Guarda um segredo do 1Password num cofre dedicado e deixa um agente
 
 # cofre
 
-Uso: `/cofre <cofre> "op://<cofre-origem>/<item>/[seção/]<campo>" [título]`
+Uso:
+- `/cofre <cofre> "op://<cofre-origem>/<item>/[seção/]<campo>" [título]`: guarda um segredo no cofre.
+- `/cofre <cofre>`: lista as chaves que o cofre tem e deixa todas prontas para o `cofre-run`.
 
-Exemplo: `/cofre Projeto_Infra "op://Personal/Minha API/credential"`
+Exemplos: `/cofre Projeto_Infra "op://Personal/Minha API/credential"` e `/cofre Projeto_Infra`
+
+## Só o cofre: listar e usar o que já existe
+
+Com um argumento só, rode `sh "<pasta desta skill>/scripts/cofre.sh" "<cofre>"`. O script usa a Service Account do cofre, então não pede senha. Ele lista cada item com a variável de ambiente, o título e a origem, e regera o template com todos os itens, referenciados pelo ID (vale para qualquer título). Mostre a tabela ao usuário e use as variáveis com `cofre-run "<cofre>" -- <comando>`. Item sem campo secreto é listado e ignorado. Se a Service Account ainda não existir, o script pede para guardar um segredo primeiro.
+
+## Guardar um segredo
 
 ## O que fazer
 

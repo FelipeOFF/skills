@@ -12,7 +12,11 @@ set -eu
 
 die() { echo "cofre: $*" >&2; exit 2; }
 
-[ $# -ge 2 ] || die "uso: cofre.sh <cofre> <op://...> [título]"
+# Com só o cofre: lista as chaves dele e regera o template com todas.
+if [ $# -eq 1 ]; then
+  exec python3 "$(cd "$(dirname "$0")" && pwd)/cofre-list.py" "$1"
+fi
+[ $# -ge 2 ] || die "uso: cofre.sh <cofre> [<op://...> [título]]"
 vault="$1"
 ref="$2"
 title="${3:-}"
