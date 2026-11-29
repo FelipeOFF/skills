@@ -1,0 +1,28 @@
+#!/bin/sh
+# Roda um comando com os segredos de um cofre criado pelo cofre.sh.
+# Uso: cofre-run <cofre> [--env-file <template>] -- <comando> [args]
+# O token da Service Account sai do Chaveiro e só existe no ambiente deste processo.
+set -eu
+
+die() { echo "cofre-run: $*" >&2; exit 2; }
+
+[ $# -ge 1 ] || die "uso: cofre-run <cofre> [--env-file <template>] -- <comando>"
+vault="$1"
+shift
+slug="$(printf '%s' "$vault" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
+tpl="${COFRE_CONFIG_DIR:-$HOME/.config/cofre}/$slug.env.tpl"
+if [ "${1:-}" = "--env-file" ]; then
+  [ $# -ge 2 ] || die "--env-file precisa de um caminho"
+  tpl="$2"
+  shift 2
+fi
+[ "${1:-}" = "--" ] && shift
+[ $# -ge 1 ] || die "faltou o comando depois de --"
+[ -f "$tpl" ] || die "template não encontrado: $tpl (rode cofre.sh antes)"
+
+token="$(security find-generic-password -a cofre -s "op-service-account-$slug" -w 2>/dev/null)" \
+  || die "Service Account do cofre \"$vault\" não está no Chaveiro (rode cofre.sh antes)"
+OP_SERVICE_ACCOUNT_TOKEN="$token"
+export OP_SERVICE_ACCOUNT_TOKEN
+unset token
+exec op run --env-file "$tpl" -- "$@"
