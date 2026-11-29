@@ -7,7 +7,7 @@ description: Guarda um segredo do 1Password num cofre dedicado e deixa um agente
 
 Uso: `/cofre <cofre> "op://<cofre-origem>/<item>/[seção/]<campo>" [título]`
 
-Exemplo: `/cofre MyUI_Infra "op://Personal/Guara Cloud/Saved on app.guaracloud.com/GUARA_API_KEY"`
+Exemplo: `/cofre Projeto_Infra "op://Personal/Minha API/credential"`
 
 ## O que fazer
 
