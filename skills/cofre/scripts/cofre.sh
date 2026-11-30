@@ -3,6 +3,7 @@
 # Service Account guardada no Chaveiro do macOS. Depois disso nada pede senha.
 #
 # Uso: cofre.sh <cofre> <op://cofre/item/[seção/]campo> [título do item]
+#      cofre.sh <cofre> --ssh-sign [título da chave]
 #
 # - Cofre que não existe é criado; cofre com o mesmo nome é reaproveitado.
 # - Item com o mesmo título no cofre é atualizado, não duplicado.
@@ -10,28 +11,29 @@
 #   variável leva o nome do item.
 # - A Service Account (só leitura no cofre) é criada uma vez e o token vai direto
 #   para o Chaveiro. Nenhum valor secreto é impresso.
+# - Com --ssh-sign, o git passa a assinar commits com uma chave SSH do cofre, sem
+#   pedir digital ao 1Password (cofre-ssh-setup.sh).
 set -eu
 
-die() { echo "cofre: $*" >&2; exit 2; }
+script_dir="$(cd "$(dirname "$0")" && pwd)"
 
 # Com só o cofre: lista as chaves dele e regera o template com todas.
 if [ $# -eq 1 ]; then
-  exec python3 "$(cd "$(dirname "$0")" && pwd)/cofre-list.py" "$1"
+  exec python3 "$script_dir/cofre-list.py" "$1"
 fi
-[ $# -ge 2 ] || die "uso: cofre.sh <cofre> [<op://...> [título]]"
+if [ "${2:-}" = "--ssh-sign" ]; then
+  exec sh "$script_dir/cofre-ssh-setup.sh" "$1" "${3:-}"
+fi
+[ $# -ge 2 ] || { echo "cofre: uso: cofre.sh <cofre> [<op://...> [título] | --ssh-sign [título]]" >&2; exit 2; }
 vault="$1"
 ref="$2"
 title="${3:-}"
+. "$script_dir/cofre-lib.sh"
 
 case "$ref" in
   op://*/*/*) ;;
   *) die "a referência precisa ter o formato op://<cofre>/<item>/<campo>" ;;
 esac
-command -v op >/dev/null 2>&1 || die "1Password CLI (op) não encontrado"
-command -v security >/dev/null 2>&1 || die "este script usa o Chaveiro do macOS (security)"
-
-slug="$(printf '%s' "$vault" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
-[ -n "$slug" ] || die "nome de cofre inválido: $vault"
 
 path="${ref#op://}"
 src_vault="$(printf '%s' "$path" | cut -d/ -f1)"
@@ -49,21 +51,8 @@ if [ "$src_vault" = "$vault" ]; then
   [ -n "$env_name" ] || env_name="SECRET"
 fi
 
-kc_account="cofre"
-kc_service="op-service-account-$slug"
-sa_name="cofre-$slug"
-script_dir="$(cd "$(dirname "$0")" && pwd)"
-bin_dir="${COFRE_BIN_DIR:-$HOME/.local/bin}"
-tpl_dir="${COFRE_CONFIG_DIR:-$HOME/.config/cofre}"
-tpl="$tpl_dir/$slug.env.tpl"
-
 # 1. Cofre
-if op vault get "$vault" >/dev/null 2>&1; then
-  echo "cofre: cofre \"$vault\" já existe; reaproveitando"
-else
-  op vault create "$vault" --description "Segredos usados por agentes via Service Account $sa_name" >/dev/null
-  echo "cofre: cofre \"$vault\" criado"
-fi
+ensure_vault
 
 # 2. Segredo: lido e gravado sem passar pela saída.
 if [ "$same_vault" = 1 ]; then
@@ -98,17 +87,8 @@ else
   tpl_ref="op://$vault/$title/credential"
 fi
 
-# 3. Service Account só de leitura, criada uma vez; o token vai direto ao Chaveiro.
-if security find-generic-password -a "$kc_account" -s "$kc_service" >/dev/null 2>&1; then
-  echo "cofre: Service Account do cofre já está no Chaveiro"
-else
-  token="$(op service-account create "$sa_name" --vault "$vault:read_items" --raw)" \
-    || die "não consegui criar a Service Account $sa_name (o plano do 1Password tem Service Accounts?)"
-  security add-generic-password -a "$kc_account" -s "$kc_service" \
-    -l "1Password Service Account $sa_name" -U -w "$token"
-  unset token
-  echo "cofre: Service Account \"$sa_name\" criada (só leitura em \"$vault\") e token salvo no Chaveiro"
-fi
+# 3. Service Account só de leitura.
+ensure_service_account
 
 # 4. Template de ambiente com a referência (nunca o valor) e o comando cofre-run.
 mkdir -p "$tpl_dir" "$bin_dir"

@@ -1,0 +1,50 @@
+#!/bin/sh
+# gpg.ssh.program do git que assina com a chave SSH guardada num cofre do cofre.sh.
+#
+# A chave privada sai do 1Password pela Service Account do cofre (token no Chaveiro),
+# vai por pipe para um ssh-agent temporário e some com ele no fim da assinatura.
+# Ela nunca toca o disco e o 1Password não pede digital nem senha.
+#
+# Só o "-Y sign" passa pelo cofre. Verificação ("-Y verify", "-Y find-principals",
+# "-Y check-novalidate") vai direto para o ssh-keygen.
+set -eu
+
+die() { echo "cofre-ssh-sign: $*" >&2; exit 2; }
+
+if [ "${1:-}" != "-Y" ] || [ "${2:-}" != "sign" ]; then
+  exec ssh-keygen "$@"
+fi
+
+conf="${COFRE_CONFIG_DIR:-$HOME/.config/cofre}/ssh-sign.conf"
+[ -f "$conf" ] || die "configuração não encontrada: $conf (rode cofre.sh <cofre> --ssh-sign)"
+slug="$(sed -n 's/^slug=//p' "$conf")"
+ref="$(sed -n 's/^ref=//p' "$conf")"
+[ -n "$slug" ] && [ -n "$ref" ] || die "configuração incompleta: $conf"
+
+token="$(security find-generic-password -a cofre -s "op-service-account-$slug" -w 2>/dev/null)" \
+  || die "Service Account do cofre não está no Chaveiro (rode cofre.sh <cofre> --ssh-sign)"
+
+# O socket do agente tem limite de 104 caracteres, então a pasta fica em /tmp.
+agent_dir="$(mktemp -d /tmp/cofre-ssh.XXXXXX)"
+chmod 700 "$agent_dir"
+sock="$agent_dir/s"
+agent_pid=""
+cleanup() {
+  [ -n "$agent_pid" ] && kill "$agent_pid" 2>/dev/null || true
+  rm -rf "$agent_dir"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+
+agent_pid="$(ssh-agent -a "$sock" -s | sed -n 's/^SSH_AGENT_PID=\([0-9]*\);.*/\1/p')"
+[ -n "$agent_pid" ] || die "não consegui iniciar o ssh-agent temporário"
+
+OP_SERVICE_ACCOUNT_TOKEN="$token" op read "$ref?ssh-format=openssh" \
+  | SSH_AUTH_SOCK="$sock" ssh-add -q -t 120 - 2>/dev/null || true
+unset token
+SSH_AUTH_SOCK="$sock" ssh-add -l >/dev/null 2>&1 \
+  || die "não consegui carregar a chave de $ref pela Service Account"
+
+status=0
+SSH_AUTH_SOCK="$sock" ssh-keygen "$@" || status=$?
+exit "$status"

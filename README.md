@@ -74,7 +74,7 @@ A single home for all my agent skills — centralized so everything installs the
 | ----- | ------------ |
 | [`obscura`](./skills/obscura/) | Web scraping, headless browser automation, and E2E tests from your agent. |
 | [`stripe-cli`](./skills/stripe-cli/) | Stripe CLI for local dev — webhook testing, fixture events, API inspection, sandbox resources. |
-| [`cofre`](./skills/cofre/) | Copy a 1Password secret into a dedicated vault and let agents use it without password prompts, through a read-only Service Account kept in the macOS Keychain. |
+| [`cofre`](./skills/cofre/) | Copy a 1Password secret into a dedicated vault and let agents use it without password prompts, through a read-only Service Account kept in the macOS Keychain. Can also sign git commits over SSH with a key from that vault, without a fingerprint prompt. |
 
 ### sleepwell — autonomous overnight loop
 Eight skills that work together to run an autonomous, self-correcting loop while you sleep.
