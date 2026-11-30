@@ -59,7 +59,8 @@ if [ -n "$OP_SERVICE_ACCOUNT_TOKEN" ]; then
       if any(.fields[]?; .id == $id) then .fields |= map(if .id == $id then .value = $v else . end)
       else .fields += [{id:$id, label:$id, type:"CONCEALED", value:$v}] end' >"$work/item.json"
     unset current
-    op item edit "$item" --vault "$vault" --template="$work/item.json" >/dev/null \
+    # O op recusa template e stdin juntos: o stdin deste script é um pipe, então fecha aqui.
+    op item edit "$item" --vault "$vault" --template="$work/item.json" </dev/null >/dev/null \
       || die "o 1Password recusou trocar \"$item/$field\" (a Service Account grava neste cofre?)"
   else
     printf '%s' "$value" | jq -Rc --arg t "$item" --arg id "$field" \
