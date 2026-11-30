@@ -1,6 +1,6 @@
 ---
 name: cofre
-description: Guarda um segredo do 1Password num cofre dedicado e deixa um agente usá-lo sem pedir senha a cada vez, por uma Service Account só de leitura cujo token fica no Chaveiro do macOS. Use quando o usuário escrever /cofre <cofre> "op://...", pedir para "colocar a chave no cofre", "não pedir a senha toda hora" ou dar a um agente acesso a uma API key sem expor o valor.
+description: Guarda um segredo do 1Password num cofre dedicado e deixa um agente usá-lo sem pedir senha a cada vez, por uma Service Account só de leitura cujo token fica no Chaveiro do macOS. Também faz o git assinar commits por SSH com uma chave do cofre, sem pedir a digital. Use quando o usuário escrever /cofre <cofre> "op://...", pedir para "colocar a chave no cofre", "não pedir a senha toda hora" ou dar a um agente acesso a uma API key sem expor o valor, ou quando a assinatura de commit por SSH do 1Password pede a digital toda hora.
 ---
 
 # cofre
@@ -9,7 +9,26 @@ Uso:
 - `/cofre <cofre> "op://<cofre-origem>/<item>/[seção/]<campo>" [título]`: guarda um segredo no cofre.
 - `/cofre <cofre>`: lista as chaves que o cofre tem e deixa todas prontas para o `cofre-run`.
 
-Exemplos: `/cofre Projeto_Infra "op://Personal/Minha API/credential"` e `/cofre Projeto_Infra`
+- `/cofre <cofre> --ssh-sign [título]`: o git passa a assinar commits com uma chave SSH do cofre, sem pedir digital ao 1Password.
+
+Exemplos: `/cofre Projeto_Infra "op://Personal/Minha API/credential"`, `/cofre Projeto_Infra` e `/cofre Git_Signing --ssh-sign`
+
+## Assinar commits por SSH sem digital
+
+Use quando o git assina pelo agente SSH do 1Password (`op-ssh-sign`) e cada commit pede a digital. Rode `sh "<pasta desta skill>/scripts/cofre.sh" "<cofre>" --ssh-sign ["<título>"]` (título padrão: `Git Signing`). O script:
+
+1. cria o cofre, se não existir;
+2. gera no cofre uma chave `SSH Key` ed25519 com o título, ou reaproveita a que já estiver lá. O CLI do 1Password não importa uma chave existente: para usar uma chave que já existe, mova o item para o cofre pelo app e rode de novo;
+3. cria a Service Account só de leitura do cofre, se ainda não houver;
+4. instala o `cofre-ssh-sign` em `~/.local/bin` e grava `~/.config/cofre/ssh-sign.conf` (só o slug e a referência `op://`) e `ssh-sign.pub` (a chave pública);
+5. faz uma assinatura de teste pela Service Account e confere com a chave pública;
+6. só então ajusta o gitconfig global: `gpg.format=ssh`, `gpg.ssh.program=~/.local/bin/cofre-ssh-sign` e `user.signingkey=<chave pública>`, imprimindo os valores de antes.
+
+O `cofre-ssh-sign` atende só o `-Y sign`: busca a chave pela Service Account, carrega por pipe num `ssh-agent` temporário (socket numa pasta privada em `/tmp`) e assina; o agente e a pasta somem no fim. A chave privada nunca toca o disco. Verificação (`-Y verify` e afins) vai direto para o `ssh-keygen`.
+
+Depois, mostre a chave pública e o comando para cadastrá-la no GitHub como chave de assinatura (`gh ssh-key add ~/.config/cofre/ssh-sign.pub --type signing`, que pede o escopo `admin:ssh_signing_key`; sem ele, a pessoa roda `gh auth refresh -h github.com -s admin:ssh_signing_key`).
+
+Troca de segurança, que deve ser dita ao usuário: sem a digital, qualquer processo do usuário que leia o Chaveiro consegue assinar commits como ele. Para voltar ao 1Password, reponha `gpg.ssh.program` com o `op-ssh-sign` e a chave anterior em `user.signingkey`.
 
 ## Só o cofre: listar e usar o que já existe
 
@@ -38,7 +57,8 @@ Com um argumento só, rode `sh "<pasta desta skill>/scripts/cofre.sh" "<cofre>"`
 - Nunca imprima, leia ou repasse o valor: nada de `op read`, `op item get --reveal`, `printenv`, `echo $VAR` ou `security find-generic-password -w` fora dos scripts da skill.
 - Nunca peça o valor do segredo no chat. Se o usuário colar um, avise que ele ficou exposto e sugira girar a chave.
 - A Service Account vê só o cofre que ela criou. Para dar acesso a um segredo novo, rode `/cofre` de novo com o mesmo cofre.
-- Para revogar: apague a Service Account `cofre-<cofre-em-slug>` no 1Password e o item `op-service-account-<cofre-em-slug>` no Chaveiro.
+- Para revogar: apague a Service Account `cofre-<cofre-em-slug>` no 1Password e o item `op-service-account-<cofre-em-slug>` no Chaveiro. Com `--ssh-sign`, apague também a chave de assinatura no GitHub.
+- No modo `--ssh-sign`, nunca leia a chave privada fora do `cofre-ssh-sign`, nem a grave em arquivo.
 
 ## Requisitos
 
