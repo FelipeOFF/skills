@@ -1,0 +1,57 @@
+#!/bin/sh
+# Leva a fila do cofre (cofre-put) do Chaveiro para o 1Password, quando a digital estiver disponível.
+# Uso: cofre-sync <cofre> [--dry-run]
+# Cada item da fila vira um item API Credential no cofre, com um campo por "<item>/<campo>". O
+# JSON vai por pipe ao `op item create`; nenhum valor vai para argumento, arquivo ou terminal.
+# Item que já existe no 1Password não é sobrescrito: o script para e diz qual é.
+# Depois de criado, o segredo sai do Chaveiro e do índice, e a referência entra no template.
+set -eu
+
+die() { echo "cofre-sync: $*" >&2; exit 2; }
+
+[ $# -ge 1 ] || die "uso: cofre-sync <cofre> [--dry-run]"
+vault="$1"
+dry=0
+[ "${2:-}" = "--dry-run" ] && dry=1
+command -v op >/dev/null 2>&1 || die "1Password CLI (op) não encontrado"
+command -v jq >/dev/null 2>&1 || die "jq não encontrado"
+
+slug="$(printf '%s' "$vault" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
+dir="${COFRE_CONFIG_DIR:-$HOME/.config/cofre}"
+index="$dir/$slug.fila"
+tpl="$dir/$slug.env.tpl"
+[ -s "$index" ] || { echo "cofre-sync: a fila de \"$vault\" está vazia"; exit 0; }
+
+items="$(cut -d/ -f1 "$index" | sort -u)"
+for item in $items; do
+  fields="$(grep "^$item/" "$index" | cut -d/ -f2)"
+  if [ "$dry" = 1 ]; then
+    echo "cofre-sync: criaria \"$item\" com: $(printf '%s' "$fields" | tr '\n' ' ')"
+    continue
+  fi
+  if op item get "$item" --vault "$vault" >/dev/null 2>&1; then
+    die "\"$item\" já existe em \"$vault\": confira o item no app e apague-o da fila com cofre-put de novo, ou renomeie"
+  fi
+  # Monta o JSON campo a campo; cada valor entra no jq pelo stdin.
+  json='{"fields":[]}'
+  for field in $fields; do
+    json="$(security find-generic-password -a cofre -s "cofre-fila/$slug/$item/$field" -w 2>/dev/null |
+      jq -Rc --argjson acc "$json" --arg id "$field" \
+        '$acc | .fields += [{id:$id, label:$id, type:"CONCEALED", value:.}]')" \
+      || die "não consegui ler $item/$field do Chaveiro"
+  done
+  printf '%s' "$json" | jq -c --arg t "$item" '{title:$t, category:"API_CREDENTIAL"} + .' |
+    op item create --vault "$vault" --format json >/dev/null ||
+    die "o 1Password recusou criar \"$item\" (a digital foi aceita?)"
+  unset json
+  for field in $fields; do
+    security delete-generic-password -a cofre -s "cofre-fila/$slug/$item/$field" >/dev/null 2>&1 || true
+    grep -vxF "$item/$field" "$index" >"$index.tmp" || true
+    mv "$index.tmp" "$index"
+    if [ "$field" = credential ]; then var="$item"; else var="${item}_$(printf '%s' "$field" | tr '[:lower:].-' '[:upper:]__')"; fi
+    var="$(printf '%s' "$var" | tr -c 'A-Za-z0-9_\n' '_')"
+    [ -f "$tpl" ] && grep -q "^$var=" "$tpl" || printf '%s="op://%s/%s/%s"\n' "$var" "$vault" "$item" "$field" >>"$tpl"
+  done
+  echo "cofre-sync: \"$item\" criado em \"$vault\" e retirado da fila"
+done
+[ -s "$index" ] || rm -f "$index"

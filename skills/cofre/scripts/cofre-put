@@ -1,0 +1,45 @@
+#!/bin/sh
+# Guarda um segredo novo na fila do cofre, no Chaveiro do macOS, sem passar pelo 1Password.
+# Uso: <comando que escreve o valor> | cofre-put <cofre> <item> [campo]
+# O valor vem só pelo stdin e entra no Chaveiro pelo stdin do `security -i`: nunca vai para
+# argumento de processo, arquivo ou terminal. O índice ~/.config/cofre/<slug>.fila guarda só
+# "<item>/<campo>". O cofre-run entrega a fila junto com o 1Password, e o cofre-sync leva a fila
+# para o 1Password quando a digital estiver disponível.
+set -eu
+
+die() { echo "cofre-put: $*" >&2; exit 2; }
+
+[ $# -ge 2 ] || die "uso: <valor no stdin> | cofre-put <cofre> <item> [campo]"
+vault="$1"
+item="$2"
+field="${3:-credential}"
+case "$item$field" in
+  *[!A-Za-z0-9_.-]*) die "item e campo só com letras, números, _, . e -" ;;
+esac
+[ -t 0 ] && die "o valor vem pelo stdin (ex.: gerador | cofre-put ...), nunca digitado no terminal"
+
+slug="$(printf '%s' "$vault" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
+[ -n "$slug" ] || die "nome de cofre inválido: $vault"
+dir="${COFRE_CONFIG_DIR:-$HOME/.config/cofre}"
+index="$dir/$slug.fila"
+service="cofre-fila/$slug/$item/$field"
+
+value="$(cat)"
+[ -n "$value" ] || die "valor vazio no stdin"
+nl='
+'
+case "$value" in
+  *"$nl"*) die "valor com quebra de linha não cabe no Chaveiro por esta via" ;;
+esac
+
+# Escapa para a string entre aspas do `security -i`.
+quoted="$(printf '%s' "$value" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+printf 'add-generic-password -U -a cofre -s "%s" -l "cofre %s %s/%s" -w "%s"\n' \
+  "$service" "$vault" "$item" "$field" "$quoted" | security -i >/dev/null 2>&1 \
+  || die "não consegui gravar no Chaveiro"
+unset value quoted
+
+mkdir -p "$dir"
+touch "$index"
+grep -qxF "$item/$field" "$index" || printf '%s\n' "$item/$field" >>"$index"
+echo "cofre-put: $item/$field guardado na fila de \"$vault\" (Chaveiro). Leve ao 1Password com: cofre-sync \"$vault\""

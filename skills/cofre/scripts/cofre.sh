@@ -102,7 +102,7 @@ else
   printf '%s\n' "$line" >> "$tpl"
 fi
 chmod 600 "$tpl"
-install -m 0755 "$script_dir/cofre-run" "$bin_dir/cofre-run"
+for b in cofre-run cofre-put cofre-sync; do install -m 0755 "$script_dir/$b" "$bin_dir/$b"; done
 
 echo "cofre: pronto"
 echo "  variável:  $env_name"
