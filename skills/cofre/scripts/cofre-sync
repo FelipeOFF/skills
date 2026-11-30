@@ -32,8 +32,8 @@ trap 'rm -rf "$work"' EXIT
 # Tamanho do campo no 1Password, lido pela Service Account (sem a fila: a pasta de config é vazia).
 # Campo ou item que não existe = 0. Só o número sai daqui.
 op_len() {
-  # shellcheck disable=SC2016 # o ${#V} é do sh de dentro do cofre-run
   printf 'V="op://%s/%s/%s"\n' "$vault" "$1" "$2" >"$work/check.tpl"
+  # shellcheck disable=SC2016 # o ${#V} é do sh de dentro do cofre-run
   COFRE_CONFIG_DIR="$work" cofre-run "$vault" --env-file "$work/check.tpl" -- sh -c 'printf %s "${#V}"' 2>/dev/null || printf 0
 }
 # Tamanho do campo na fila do Chaveiro.
