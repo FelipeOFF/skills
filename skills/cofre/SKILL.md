@@ -9,7 +9,8 @@ Uso:
 - `/cofre <cofre> "op://<cofre-origem>/<item>/[seção/]<campo>" [título]`: guarda um segredo no cofre.
 - `/cofre <cofre>`: lista as chaves que o cofre tem e deixa todas prontas para o `cofre-run`.
 
-- `cofre-put <cofre> <item> [campo]` e `cofre-sync <cofre>`: segredo novo sem digital, pela fila no Chaveiro (abaixo).
+- `/cofre <cofre> --escrita`: a Service Account do cofre passa a gravar também. Depois disso o agente nunca mais precisa da digital para ler ou gravar segredo nesse cofre (abaixo).
+- `cofre-put <cofre> <item> [campo]` e `cofre-sync <cofre>`: segredo novo sem digital, direto no 1Password com a Service Account de escrita, ou pela fila no Chaveiro sem ela (abaixo).
 - `/cofre <cofre> --ssh-sign [título]`: o git passa a assinar commits com uma chave SSH do cofre, sem pedir digital ao 1Password.
 
 Exemplos: `/cofre Projeto_Infra "op://Personal/Minha API/credential"`, `/cofre Projeto_Infra` e `/cofre Git_Signing --ssh-sign`
@@ -53,9 +54,17 @@ Com um argumento só, rode `sh "<pasta desta skill>/scripts/cofre.sh" "<cofre>"`
    ```
    O template fica em `~/.config/cofre/<cofre-em-slug>.env.tpl` e guarda só referências `op://`, nunca valores. Chamar `/cofre` de novo para o mesmo cofre acrescenta a variável nova ao mesmo template.
 
+## Service Account de escrita: o agente nunca mais pede a digital
+
+Rode uma vez `sh "<pasta desta skill>/scripts/cofre.sh" "<cofre>" --escrita`. O 1Password pede a digital só nesta execução. O script cria a Service Account `cofre-<slug>-escrita`, com leitura e escrita só nesse cofre, troca o token do Chaveiro pelo dela e grava a marca `~/.config/cofre/<slug>.escrita`. Diga ao usuário para apagar no app (Desenvolvedor > Contas de serviço) a conta antiga `cofre-<slug>`, só de leitura: a CLI não apaga contas de serviço.
+
+Com a marca, o `cofre-put` grava direto no 1Password pela Service Account (cria o item ou troca o campo, e confere o tamanho antes de terminar) e o `cofre-sync` usa a Service Account também. O `op` com a conta pessoal só volta a ser preciso para copiar um segredo de outro cofre (`/cofre <cofre> "op://Personal/..."`), porque a Service Account não lê fora do cofre dela.
+
+Troca de segurança, que deve ser dita ao usuário: quem lê o Chaveiro do usuário pode também trocar ou apagar os segredos desse cofre, sem a digital. Para voltar ao só leitura, apague a conta `-escrita` no app, a marca e o item do Chaveiro, e rode `/cofre` de novo.
+
 ## Segredo novo sem digital: a fila no Chaveiro
 
-Quando o app do 1Password não pode pedir a digital (a pessoa está longe, ou a sessão roda sozinha), segredo novo não entra no 1Password: a Service Account só lê. Ele vai para a fila do cofre, no Chaveiro do macOS:
+Sem a Service Account de escrita, quando o app do 1Password não pode pedir a digital (a pessoa está longe, ou a sessão roda sozinha), segredo novo não entra no 1Password: a Service Account só lê. Ele vai para a fila do cofre, no Chaveiro do macOS:
 
 ```sh
 <comando que gera ou recebe o valor> | cofre-put "<cofre>" <item> [campo]   # campo padrão: credential
@@ -73,7 +82,7 @@ Troca de segurança, que deve ser dita ao usuário: na fila, o segredo fica no C
 - Nunca imprima, leia ou repasse o valor: nada de `op read`, `op item get --reveal`, `printenv`, `echo $VAR` ou `security find-generic-password -w` fora dos scripts da skill.
 - Nunca peça o valor do segredo no chat. Se o usuário colar um, avise que ele ficou exposto e sugira girar a chave.
 - A Service Account vê só o cofre que ela criou. Para dar acesso a um segredo novo, rode `/cofre` de novo com o mesmo cofre.
-- Para revogar: apague a Service Account `cofre-<cofre-em-slug>` no 1Password e o item `op-service-account-<cofre-em-slug>` no Chaveiro. Com `--ssh-sign`, apague também a chave de assinatura no GitHub.
+- Para revogar: apague a Service Account `cofre-<cofre-em-slug>` (ou `cofre-<cofre-em-slug>-escrita`) no 1Password, a marca `~/.config/cofre/<slug>.escrita` e o item `op-service-account-<cofre-em-slug>` no Chaveiro. Com `--ssh-sign`, apague também a chave de assinatura no GitHub.
 - No modo `--ssh-sign`, nunca leia a chave privada fora do `cofre-ssh-sign`, nem a grave em arquivo.
 
 ## Requisitos

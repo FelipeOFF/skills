@@ -31,6 +31,13 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/cofre-sync.XXXXXX")"
 chmod 700 "$work"
 trap 'rm -rf "$work"' EXIT
 
+# Com a Service Account de escrita (cofre.sh <cofre> --escrita), o op grava por ela, sem digital.
+if [ -f "$dir/$slug.escrita" ]; then
+  OP_SERVICE_ACCOUNT_TOKEN="$(security find-generic-password -a cofre -s "op-service-account-$slug" -w 2>/dev/null)" \
+    || die "a Service Account do cofre \"$vault\" não está no Chaveiro"
+  export OP_SERVICE_ACCOUNT_TOKEN
+fi
+
 # Tamanho do campo no 1Password, lido pela Service Account (sem a fila: a pasta de config é vazia).
 # $1 é o título ou o id do item. Campo ou item que não existe = 0. Só o número sai daqui.
 op_len() {

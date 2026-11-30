@@ -40,3 +40,27 @@ ensure_service_account() {
     echo "cofre: Service Account \"$sa_name\" criada (só leitura em \"$vault\") e token salvo no Chaveiro"
   fi
 }
+
+# Service Account de leitura e escrita no cofre (cofre.sh <cofre> --escrita). Com ela, o cofre-put
+# e o cofre-sync gravam direto no 1Password, sem a digital. O token dela substitui o do Chaveiro; a
+# conta antiga, só de leitura, continua existindo até ser apagada no app (a CLI não apaga contas de
+# serviço). O arquivo <slug>.escrita marca que o token do Chaveiro pode gravar.
+ensure_write_service_account() {
+  marker="$tpl_dir/$slug.escrita"
+  if [ -f "$marker" ]; then
+    echo "cofre: a Service Account do cofre já grava; nada a fazer"
+    return
+  fi
+  token="$(op service-account create "$sa_name-escrita" --vault "$vault:read_items,write_items" --raw)" \
+    || die "não consegui criar a Service Account $sa_name-escrita (a digital foi aceita?)"
+  # O token entra no Chaveiro pelo stdin do `security -i`, nunca por argumento de processo.
+  quoted="$(printf '%s' "$token" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  printf 'add-generic-password -U -a "%s" -s "%s" -l "1Password Service Account %s-escrita" -w "%s"\n' \
+    "$kc_account" "$kc_service" "$sa_name" "$quoted" | security -i >/dev/null 2>&1 \
+    || die "não consegui gravar o token no Chaveiro"
+  unset token quoted
+  mkdir -p "$tpl_dir"
+  : >"$marker"
+  echo "cofre: Service Account \"$sa_name-escrita\" criada (leitura e escrita em \"$vault\"); token trocado no Chaveiro"
+  echo "cofre: apague no 1Password (Desenvolvedor > Contas de serviço) a conta antiga \"$sa_name\", só de leitura"
+}

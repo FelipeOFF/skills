@@ -4,6 +4,7 @@
 #
 # Uso: cofre.sh <cofre> <op://cofre/item/[seção/]campo> [título do item]
 #      cofre.sh <cofre> --ssh-sign [título da chave]
+#      cofre.sh <cofre> --escrita
 #
 # - Cofre que não existe é criado; cofre com o mesmo nome é reaproveitado.
 # - Item com o mesmo título no cofre é atualizado, não duplicado.
@@ -11,6 +12,8 @@
 #   variável leva o nome do item.
 # - A Service Account (só leitura no cofre) é criada uma vez e o token vai direto
 #   para o Chaveiro. Nenhum valor secreto é impresso.
+# - Com --escrita, a Service Account do cofre passa a gravar também: o cofre-put e o
+#   cofre-sync gravam direto no 1Password, sem digital (pede a digital só esta vez).
 # - Com --ssh-sign, o git passa a assinar commits com uma chave SSH do cofre, sem
 #   pedir digital ao 1Password (cofre-ssh-setup.sh).
 set -eu
@@ -24,7 +27,16 @@ fi
 if [ "${2:-}" = "--ssh-sign" ]; then
   exec sh "$script_dir/cofre-ssh-setup.sh" "$1" "${3:-}"
 fi
-[ $# -ge 2 ] || { echo "cofre: uso: cofre.sh <cofre> [<op://...> [título] | --ssh-sign [título]]" >&2; exit 2; }
+if [ "${2:-}" = "--escrita" ]; then
+  vault="$1"
+  . "$script_dir/cofre-lib.sh"
+  ensure_vault
+  ensure_write_service_account
+  mkdir -p "$bin_dir"
+  for b in cofre-run cofre-put cofre-sync; do install -m 0755 "$script_dir/$b" "$bin_dir/$b"; done
+  exit 0
+fi
+[ $# -ge 2 ] || { echo "cofre: uso: cofre.sh <cofre> [<op://...> [título] | --ssh-sign [título] | --escrita]" >&2; exit 2; }
 vault="$1"
 ref="$2"
 title="${3:-}"
