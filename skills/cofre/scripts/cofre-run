@@ -2,6 +2,12 @@
 # Roda um comando com os segredos de um cofre criado pelo cofre.sh.
 # Uso: cofre-run <cofre> [--env-file <template>] -- <comando> [args]
 # O token da Service Account sai do Chaveiro e só existe no ambiente deste processo.
+#
+# Fila (cofre-put): segredo novo que ainda não está no 1Password fica no Chaveiro. Uma linha do
+# template que aponta para op://<cofre>/<item>/<campo> de um item da fila sai do template e a
+# variável dela vem do Chaveiro. Sem --env-file, os itens da fila que nenhum template cita também
+# entram, com o nome do item (campo credential) ou <ITEM>_<CAMPO>. Com --env-file, só entra o que
+# o template cita: cada passo continua recebendo só as variáveis dele.
 set -eu
 
 die() { echo "cofre-run: $*" >&2; exit 2; }
@@ -10,19 +16,87 @@ die() { echo "cofre-run: $*" >&2; exit 2; }
 vault="$1"
 shift
 slug="$(printf '%s' "$vault" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
-tpl="${COFRE_CONFIG_DIR:-$HOME/.config/cofre}/$slug.env.tpl"
+dir="${COFRE_CONFIG_DIR:-$HOME/.config/cofre}"
+tpl="$dir/$slug.env.tpl"
+default_tpl=1
 if [ "${1:-}" = "--env-file" ]; then
   [ $# -ge 2 ] || die "--env-file precisa de um caminho"
   tpl="$2"
+  default_tpl=0
   shift 2
 fi
 [ "${1:-}" = "--" ] && shift
 [ $# -ge 1 ] || die "faltou o comando depois de --"
 [ -f "$tpl" ] || die "template não encontrado: $tpl (rode cofre.sh antes)"
 
+index="$dir/$slug.fila"
+work_tpl="$tpl"
+tmp=""
+if [ -s "$index" ]; then
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/cofre-run.XXXXXX")"
+  chmod 700 "$tmp"
+  trap 'rm -rf "$tmp"' EXIT
+  trap 'exit 1' INT TERM HUP
+  work_tpl="$tmp/env.tpl"
+  # Separa o template: linhas da fila viram "VAR item/campo" (só referência, nunca valor).
+  awk -v vault="$vault" -v idx="$index" -v out="$tmp/fila.map" '
+    BEGIN { while ((getline l < idx) > 0) if (l != "") want[l] = 1 }
+    {
+      line = $0
+      if (match(line, /^[A-Za-z_][A-Za-z0-9_]*=/)) {
+        var = substr(line, 1, RLENGTH - 1)
+        ref = substr(line, RLENGTH + 1)
+        gsub(/^"|"$/, "", ref)
+        prefix = "op://" vault "/"
+        if (index(ref, prefix) == 1) {
+          rest = substr(ref, length(prefix) + 1)
+          n = split(rest, p, "/")
+          key = p[1] "/" p[n]
+          if (key in want) { print var " " key > out; used[key] = 1; next }
+        }
+      }
+      print line
+    }
+    END { for (k in want) if (!(k in used)) print k > (out ".livres") }
+  ' "$tpl" >"$work_tpl"
+  if [ "$default_tpl" = 1 ] && [ -f "$tmp/fila.map.livres" ]; then
+    while IFS= read -r key; do
+      item="${key%/*}"
+      field="${key#*/}"
+      if [ "$field" = credential ]; then
+        var="$item"
+      else
+        var="${item}_$(printf '%s' "$field" | tr '[:lower:].-' '[:upper:]__')"
+      fi
+      printf '%s %s\n' "$(printf '%s' "$var" | tr -c 'A-Za-z0-9_\n' '_')" "$key" >>"$tmp/fila.map"
+    done <"$tmp/fila.map.livres"
+  fi
+  if [ -f "$tmp/fila.map" ]; then
+    while read -r var key; do
+      value="$(security find-generic-password -a cofre -s "cofre-fila/$slug/$key" -w 2>/dev/null)" \
+        || die "item da fila sumiu do Chaveiro: $key (rode cofre-put de novo)"
+      export "$var=$value"
+    done <"$tmp/fila.map"
+    unset value
+  fi
+fi
+
 token="$(security find-generic-password -a cofre -s "op-service-account-$slug" -w 2>/dev/null)" \
   || die "Service Account do cofre \"$vault\" não está no Chaveiro (rode cofre.sh antes)"
 OP_SERVICE_ACCOUNT_TOKEN="$token"
 export OP_SERVICE_ACCOUNT_TOKEN
 unset token
-exec op run --env-file "$tpl" -- "$@"
+
+if [ -z "$tmp" ]; then
+  exec op run --env-file "$work_tpl" -- "$@"
+fi
+# Template sem nenhuma linha (tudo veio da fila): o op run recusa arquivo vazio.
+if ! grep -q '=' "$work_tpl"; then
+  rm -rf "$tmp"
+  trap - EXIT
+  exec "$@"
+fi
+set +e
+op run --env-file "$work_tpl" -- "$@"
+rc=$?
+exit "$rc"

@@ -9,6 +9,7 @@ Uso:
 - `/cofre <cofre> "op://<cofre-origem>/<item>/[seção/]<campo>" [título]`: guarda um segredo no cofre.
 - `/cofre <cofre>`: lista as chaves que o cofre tem e deixa todas prontas para o `cofre-run`.
 
+- `cofre-put <cofre> <item> [campo]` e `cofre-sync <cofre>`: segredo novo sem digital, pela fila no Chaveiro (abaixo).
 - `/cofre <cofre> --ssh-sign [título]`: o git passa a assinar commits com uma chave SSH do cofre, sem pedir digital ao 1Password.
 
 Exemplos: `/cofre Projeto_Infra "op://Personal/Minha API/credential"`, `/cofre Projeto_Infra` e `/cofre Git_Signing --ssh-sign`
@@ -51,6 +52,21 @@ Com um argumento só, rode `sh "<pasta desta skill>/scripts/cofre.sh" "<cofre>"`
    cofre-run "<cofre>" -- <comando que lê $VARIAVEL>
    ```
    O template fica em `~/.config/cofre/<cofre-em-slug>.env.tpl` e guarda só referências `op://`, nunca valores. Chamar `/cofre` de novo para o mesmo cofre acrescenta a variável nova ao mesmo template.
+
+## Segredo novo sem digital: a fila no Chaveiro
+
+Quando o app do 1Password não pode pedir a digital (a pessoa está longe, ou a sessão roda sozinha), segredo novo não entra no 1Password: a Service Account só lê. Ele vai para a fila do cofre, no Chaveiro do macOS:
+
+```sh
+<comando que gera ou recebe o valor> | cofre-put "<cofre>" <item> [campo]   # campo padrão: credential
+```
+
+- O valor entra só pelo stdin e vai ao Chaveiro pelo stdin do `security -i`: nunca é argumento de processo, arquivo ou saída. O índice `~/.config/cofre/<slug>.fila` guarda só `<item>/<campo>`.
+- O `cofre-run` entrega a fila junto com o 1Password. Linha de template que aponta para `op://<cofre>/<item>/<campo>` de um item da fila sai do template e a variável vem do Chaveiro, então os templates já podem citar o item final. Sem `--env-file`, item da fila que nenhum template cita também entra, com o nome do item (campo `credential`) ou `<ITEM>_<CAMPO>`. Com `--env-file`, só o que o template cita.
+- Quando a digital estiver disponível, `cofre-sync "<cofre>"` cria cada item no 1Password (API Credential, um campo por entrada), tira o segredo do Chaveiro e do índice e acrescenta a referência ao template. `--dry-run` só lista. Item que já existe no 1Password não é sobrescrito.
+- Para obter um valor de uma API sem que ele apareça na conversa, faça a chamada e o `cofre-put` no mesmo pipe (ex.: `curl ... | jq -r .result.value | cofre-put ...`). Valor que só uma ferramenta do agente devolve (MCP, página) passa pela conversa: diga isso ao usuário e prefira girar o segredo depois.
+
+Troca de segurança, que deve ser dita ao usuário: na fila, o segredo fica no Chaveiro do usuário, legível por qualquer processo dele, sem a digital; e não tem o histórico nem o compartilhamento do 1Password. Leve a fila ao 1Password assim que der.
 
 ## Regras
 
