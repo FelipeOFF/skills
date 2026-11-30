@@ -20,6 +20,15 @@ set -eu
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 
+# Primeiro passo da instalação: a conta de serviço que o cofre usa (cofre-setup).
+if [ "${1:-}" = "setup" ]; then
+  shift
+  bin_dir="${COFRE_BIN_DIR:-$HOME/.local/bin}"
+  mkdir -p "$bin_dir"
+  for b in cofre-run cofre-put cofre-sync cofre-setup cofre-ssh-sign; do install -m 0755 "$script_dir/$b" "$bin_dir/$b"; done
+  [ $# -ge 1 ] || { echo "cofre: setup precisa da variável, da referência op:// ou de --create (veja SKILL.md)" >&2; exit 2; }
+  exec sh "$script_dir/cofre-setup" "$@"
+fi
 # Com só o cofre: lista as chaves dele e regera o template com todas.
 if [ $# -eq 1 ]; then
   exec python3 "$script_dir/cofre-list.py" "$1"
@@ -33,7 +42,7 @@ if [ "${2:-}" = "--escrita" ]; then
   ensure_vault
   ensure_write_service_account
   mkdir -p "$bin_dir"
-  for b in cofre-run cofre-put cofre-sync; do install -m 0755 "$script_dir/$b" "$bin_dir/$b"; done
+  for b in cofre-run cofre-put cofre-sync cofre-setup; do install -m 0755 "$script_dir/$b" "$bin_dir/$b"; done
   exit 0
 fi
 [ $# -ge 2 ] || { echo "cofre: uso: cofre.sh <cofre> [<op://...> [título] | --ssh-sign [título] | --escrita]" >&2; exit 2; }
@@ -114,7 +123,7 @@ else
   printf '%s\n' "$line" >> "$tpl"
 fi
 chmod 600 "$tpl"
-for b in cofre-run cofre-put cofre-sync; do install -m 0755 "$script_dir/$b" "$bin_dir/$b"; done
+for b in cofre-run cofre-put cofre-sync cofre-setup; do install -m 0755 "$script_dir/$b" "$bin_dir/$b"; done
 
 echo "cofre: pronto"
 echo "  variável:  $env_name"

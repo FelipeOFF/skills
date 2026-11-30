@@ -21,8 +21,10 @@ slug="$(sed -n 's/^slug=//p' "$conf")"
 ref="$(sed -n 's/^ref=//p' "$conf")"
 [ -n "$slug" ] && [ -n "$ref" ] || die "configuração incompleta: $conf"
 
-token="$(security find-generic-password -a cofre -s "op-service-account-$slug" -w 2>/dev/null)" \
-  || die "Service Account do cofre não está no Chaveiro (rode cofre.sh <cofre> --ssh-sign)"
+# A conta de serviço do cofre-setup vale para todos os cofres dela; sem ela, a do cofre da chave.
+token="$(security find-generic-password -a cofre -s "op-service-account" -w 2>/dev/null)" \
+  || token="$(security find-generic-password -a cofre -s "op-service-account-$slug" -w 2>/dev/null)" \
+  || die "nenhuma Service Account no Chaveiro (rode cofre-setup)"
 
 # O socket do agente tem limite de 104 caracteres, então a pasta fica em /tmp.
 agent_dir="$(mktemp -d /tmp/cofre-ssh.XXXXXX)"

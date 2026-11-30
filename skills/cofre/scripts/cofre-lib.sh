@@ -27,9 +27,15 @@ ensure_vault() {
   fi
 }
 
-# Service Account só de leitura, criada uma vez; o token vai direto ao Chaveiro.
+# Com a conta de serviço do cofre-setup, ela precisa enxergar o cofre; sem ela, cria uma conta só
+# de leitura para o cofre, uma vez, com o token direto no Chaveiro.
 ensure_service_account() {
-  if security find-generic-password -a "$kc_account" -s "$kc_service" >/dev/null 2>&1; then
+  if global="$(security find-generic-password -a "$kc_account" -s "op-service-account" -w 2>/dev/null)"; then
+    OP_SERVICE_ACCOUNT_TOKEN="$global" op vault get "$vault" >/dev/null 2>&1 \
+      || die "a conta de serviço do cofre não enxerga \"$vault\": rode cofre-setup --add \"$vault\""
+    unset global
+    echo "cofre: a conta de serviço do cofre-setup já enxerga \"$vault\""
+  elif security find-generic-password -a "$kc_account" -s "$kc_service" >/dev/null 2>&1; then
     echo "cofre: Service Account do cofre já está no Chaveiro"
   else
     token="$(op service-account create "$sa_name" --vault "$vault:read_items" --raw)" \

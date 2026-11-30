@@ -1,0 +1,170 @@
+#!/bin/sh
+# Configura a conta de serviço do 1Password que o cofre usa em todos os cofres dela. É o primeiro
+# passo depois de instalar a skill. Depois dele, ler e gravar segredo não pede mais a digital.
+#
+# Uso:
+#   cofre-setup <VARIÁVEL>                       o token está nessa variável de ambiente
+#   cofre-setup op://<cofre>/<item>/<campo>      o token está num item do 1Password (digital, uma vez)
+#   cofre-setup --create <cofre>... [--new <cofre>]
+#                                                cria a conta com leitura e escrita nesses cofres
+#                                                (digital, uma vez); --new cria o cofre antes
+#   cofre-setup --add <cofre>                    conta nova com os cofres de hoje mais este
+#   cofre-setup --list-vaults                    cofres da conta pessoal, para escolher quais liberar
+#   cofre-setup --status                         cofres que a conta configurada enxerga
+#
+# O token vai para o Chaveiro do macOS (conta "cofre", serviço "op-service-account") pelo stdin do
+# `security -i`: nunca para arquivo, argumento de processo ou terminal. Os cofres que a conta
+# enxerga ficam em ~/.config/cofre/conta.conf, só com id e nome. Os tokens antigos, um por cofre,
+# saem do Chaveiro quando a conta nova cobre o cofre deles.
+set -eu
+
+die() { echo "cofre-setup: $*" >&2; exit 2; }
+
+command -v op >/dev/null 2>&1 || die "1Password CLI (op) não encontrado"
+command -v jq >/dev/null 2>&1 || die "jq não encontrado"
+command -v security >/dev/null 2>&1 || die "este script usa o Chaveiro do macOS (security)"
+
+dir="${COFRE_CONFIG_DIR:-$HOME/.config/cofre}"
+conf="$dir/conta.conf"
+service="op-service-account"
+sa_name="${COFRE_SA_NAME:-cofre}"
+
+slug_of() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//'; }
+# O op da conta pessoal, mesmo que o shell tenha um token de Service Account exportado.
+op_personal() { env -u OP_SERVICE_ACCOUNT_TOKEN op "$@"; }
+saved_token() { security find-generic-password -a cofre -s "$service" -w 2>/dev/null; }
+
+# Confere o token, grava no Chaveiro e anota os cofres. Lê o token de $tok e apaga a variável.
+store_token() {
+  [ -n "$tok" ] || die "token vazio"
+  vaults="$(OP_SERVICE_ACCOUNT_TOKEN="$tok" op vault list --format json 2>/dev/null)" \
+    || die "o 1Password recusou o token (ele é de uma Service Account ativa?)"
+  quoted="$(printf '%s' "$tok" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+  printf 'add-generic-password -U -a cofre -s "%s" -l "1Password Service Account do cofre" -w "%s"\n' \
+    "$service" "$quoted" | security -i >/dev/null 2>&1 || die "não consegui gravar o token no Chaveiro"
+  unset tok quoted
+  mkdir -p "$dir"
+  {
+    printf '# Cofres que a conta de serviço do cofre enxerga (cofre-setup). Só id e nome.\n'
+    [ -n "${created_name:-}" ] && printf 'name=%s\n' "$created_name"
+    printf '%s' "$vaults" | jq -r '.[] | "vault=\(.id) \(.name)"'
+  } >"$conf"
+  chmod 600 "$conf"
+  tidy_old
+  echo "cofre-setup: conta de serviço guardada no Chaveiro. Cofres que ela enxerga:"
+  printf '%s' "$vaults" | jq -r '.[] | "  - \(.name)"'
+}
+
+# Tira do Chaveiro os tokens antigos (um por cofre) dos cofres que a conta nova cobre, com a marca
+# de escrita deles, e passa a referência da chave de assinatura para o id do cofre.
+tidy_old() {
+  printf '%s' "$vaults" | jq -r '.[].name' | while IFS= read -r name; do
+    s="$(slug_of "$name")"
+    if security delete-generic-password -a cofre -s "$service-$s" >/dev/null 2>&1; then
+      echo "cofre-setup: token antigo do cofre \"$name\" saiu do Chaveiro (apague a conta dele no app)"
+    fi
+    rm -f "$dir/$s.escrita"
+  done
+  sign="$dir/ssh-sign.conf"
+  [ -f "$sign" ] || return 0
+  ref="$(sed -n 's/^ref=//p' "$sign")"
+  v="$(printf '%s' "$ref" | sed -n 's|^op://\([^/]*\)/.*|\1|p')"
+  id="$(printf '%s' "$vaults" | jq -r --arg v "$v" '.[] | select(.name == $v or .id == $v) | .id' | head -1)"
+  if [ -z "$id" ]; then
+    # Cofre renomeado: o nome antigo sumiu, mas o item da chave diz em que cofre está.
+    item="$(printf '%s' "$ref" | sed -n 's|^op://[^/]*/\([^/]*\)/.*|\1|p')"
+    id="$(OP_SERVICE_ACCOUNT_TOKEN="$(saved_token)" op item get "$item" --format json 2>/dev/null | jq -r '.vault.id // empty')" || id=""
+  fi
+  if [ -n "$id" ] && [ "$id" != "$v" ]; then
+    sed -i '' "s|^ref=op://$v/|ref=op://$id/|" "$sign"
+    echo "cofre-setup: a chave de assinatura de commit passou a citar o cofre pelo id"
+  fi
+}
+
+# Cria a conta com leitura e escrita nos cofres dados e guarda o token.
+create_account() {
+  [ $# -ge 1 ] || die "diga ao menos um cofre"
+  for v in "$@"; do
+    op_personal vault get "$v" >/dev/null 2>&1 || die "o cofre \"$v\" não existe (use --new para criar)"
+  done
+  created_name="$sa_name"
+  # Cada --vault vai como argumento separado; nenhum valor secreto passa por aqui.
+  tok="$(
+    for v in "$@"; do printf '%s\0' "--vault" "$v:read_items,write_items"; done |
+      xargs -0 env -u OP_SERVICE_ACCOUNT_TOKEN op service-account create "$created_name" --raw
+  )" || die "não consegui criar a conta de serviço (a digital foi aceita? o plano tem Service Accounts?)"
+  store_token
+}
+
+[ $# -ge 1 ] || die "uso: cofre-setup <VARIÁVEL> | op://... | --create <cofre>... [--new <cofre>] | --add <cofre> | --list-vaults | --status"
+
+case "$1" in
+  --list-vaults)
+    op_personal vault list --format json | jq -r '.[].name'
+    ;;
+  --status)
+    tok="$(saved_token)" || die "nenhuma conta de serviço configurada (rode cofre-setup)"
+    OP_SERVICE_ACCOUNT_TOKEN="$tok" op vault list --format json | jq -r '.[] | "  - \(.name)"'
+    unset tok
+    ;;
+  --create)
+    shift
+    vaults_wanted=""
+    new=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --new) [ $# -ge 2 ] || die "--new precisa do nome do cofre"; new="$2"; shift 2 ;;
+        *) vaults_wanted="$vaults_wanted$1
+"; shift ;;
+      esac
+    done
+    if [ -n "$new" ]; then
+      op_personal vault get "$new" >/dev/null 2>&1 || {
+        op_personal vault create "$new" --description "Segredos usados por agentes pelo cofre" >/dev/null
+        echo "cofre-setup: cofre \"$new\" criado"
+      }
+      vaults_wanted="$vaults_wanted$new
+"
+    fi
+    [ -n "$vaults_wanted" ] || die "diga os cofres (ou --new <nome>)"
+    old_ifs="$IFS"; IFS='
+'
+    # shellcheck disable=SC2086 # um cofre por linha
+    set -- $vaults_wanted
+    IFS="$old_ifs"
+    create_account "$@"
+    ;;
+  --add)
+    [ $# -ge 2 ] || die "--add precisa do cofre"
+    [ -f "$conf" ] || die "nenhuma conta configurada ainda: use --create ou passe o token"
+    old_name="$(sed -n 's/^name=//p' "$conf")"
+    current="$(sed -n 's/^vault=[^ ]* //p' "$conf")"
+    printf '%s\n' "$current" | grep -qxF "$2" && die "a conta já enxerga o cofre \"$2\""
+    old_ifs="$IFS"; IFS='
+'
+    # shellcheck disable=SC2086 # um cofre por linha
+    set -- $current "$2"
+    IFS="$old_ifs"
+    create_account "$@"
+    echo "cofre-setup: o 1Password não muda os cofres de uma conta já criada; apague no app a anterior${old_name:+ (\"$old_name\")}"
+    ;;
+  op://*)
+    tok="$(op_personal read "$1")" || die "não consegui ler $1 (a digital foi aceita?)"
+    store_token
+    ;;
+  -*)
+    die "opção desconhecida: $1"
+    ;;
+  *)
+    case "$1" in
+      [A-Za-z_]*) ;;
+      *) die "nome de variável inválido: $1" ;;
+    esac
+    case "$1" in
+      *[!A-Za-z0-9_]*) die "nome de variável inválido: $1" ;;
+    esac
+    eval "tok=\${$1:-}"
+    [ -n "$tok" ] || die "a variável $1 está vazia neste shell (exporte-a antes, ou passe a referência op://)"
+    store_token
+    ;;
+esac

@@ -2,8 +2,8 @@
 # Guarda um segredo novo no cofre sem pedir a digital do 1Password.
 # Uso: <comando que escreve o valor> | cofre-put <cofre> <item> [campo]
 #
-# Com a Service Account de escrita (cofre.sh <cofre> --escrita), o valor vai direto para o
-# 1Password por ela: o item é criado, ou o campo é trocado no item que já existe, e o tamanho é
+# Com a conta de serviço do cofre-setup, ou a de escrita do cofre (cofre.sh <cofre> --escrita), o
+# valor vai direto para o 1Password por ela: o item é criado, ou o campo é trocado no item que já existe, e o tamanho é
 # conferido antes de terminar. Sem ela, o valor vai para a fila no Chaveiro do macOS (o cofre-run
 # entrega a fila, e o cofre-sync a leva ao 1Password quando a digital estiver disponível).
 # O valor vem só pelo stdin e nunca vai para argumento de processo nem para o terminal.
@@ -39,11 +39,16 @@ esac
 if [ "$field" = credential ]; then var="$item"; else var="${item}_$(printf '%s' "$field" | tr '[:lower:].-' '[:upper:]__')"; fi
 var="$(printf '%s' "$var" | tr -c 'A-Za-z0-9_\n' '_')"
 
-if [ -f "$dir/$slug.escrita" ]; then
+# A conta de serviço do cofre-setup lê e grava; a do cofre grava só com a marca de --escrita.
+OP_SERVICE_ACCOUNT_TOKEN="$(security find-generic-password -a cofre -s "op-service-account" -w 2>/dev/null)" \
+  || OP_SERVICE_ACCOUNT_TOKEN=""
+if [ -z "$OP_SERVICE_ACCOUNT_TOKEN" ] && [ -f "$dir/$slug.escrita" ]; then
+  OP_SERVICE_ACCOUNT_TOKEN="$(security find-generic-password -a cofre -s "op-service-account-$slug" -w 2>/dev/null)" \
+    || die "a Service Account do cofre \"$vault\" não está no Chaveiro (rode cofre-setup)"
+fi
+if [ -n "$OP_SERVICE_ACCOUNT_TOKEN" ]; then
   command -v op >/dev/null 2>&1 || die "1Password CLI (op) não encontrado"
   command -v jq >/dev/null 2>&1 || die "jq não encontrado"
-  OP_SERVICE_ACCOUNT_TOKEN="$(security find-generic-password -a cofre -s "op-service-account-$slug" -w 2>/dev/null)" \
-    || die "a Service Account do cofre \"$vault\" não está no Chaveiro (rode cofre.sh \"$vault\" --escrita)"
   export OP_SERVICE_ACCOUNT_TOKEN
   work="$(mktemp -d "${TMPDIR:-/tmp}/cofre-put.XXXXXX")"
   chmod 700 "$work"
