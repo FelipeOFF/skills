@@ -81,8 +81,10 @@ if [ -s "$index" ]; then
   fi
 fi
 
-token="$(security find-generic-password -a cofre -s "op-service-account-$slug" -w 2>/dev/null)" \
-  || die "Service Account do cofre \"$vault\" não está no Chaveiro (rode cofre.sh antes)"
+# A conta de serviço do cofre-setup vale para todos os cofres dela; sem ela, a do próprio cofre.
+token="$(security find-generic-password -a cofre -s "op-service-account" -w 2>/dev/null)" \
+  || token="$(security find-generic-password -a cofre -s "op-service-account-$slug" -w 2>/dev/null)" \
+  || die "nenhuma Service Account no Chaveiro para \"$vault\" (rode cofre-setup)"
 OP_SERVICE_ACCOUNT_TOKEN="$token"
 export OP_SERVICE_ACCOUNT_TOKEN
 unset token

@@ -49,7 +49,9 @@ ensure_service_account
 # 3. Assinador e configuração dele (só referências e a chave pública)
 mkdir -p "$tpl_dir" "$bin_dir"
 conf="$tpl_dir/ssh-sign.conf"
-printf 'slug=%s\nref=op://%s/%s/private key\n' "$slug" "$vault" "$item_id" > "$conf"
+# O cofre entra pelo id, para a referência sobreviver a uma troca de nome do cofre.
+vault_id="$(op vault get "$vault" --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+printf 'slug=%s\nref=op://%s/%s/private key\n' "$slug" "$vault_id" "$item_id" > "$conf"
 chmod 600 "$conf"
 pub="$tpl_dir/ssh-sign.pub"
 printf '%s\n' "$public_key" > "$pub"

@@ -30,13 +30,18 @@ def env_from(text):
 
 
 def sa_env(slug):
-    try:
-        token = subprocess.run(
-            ["security", "find-generic-password", "-a", "cofre", "-s", f"op-service-account-{slug}", "-w"],
-            check=True, capture_output=True, text=True,
-        ).stdout.strip()
-    except subprocess.CalledProcessError:
-        die(f'a Service Account deste cofre não está no Chaveiro; rode /cofre <cofre> "op://..." uma vez')
+    # A conta de serviço do cofre-setup vale para todos os cofres dela; sem ela, a do cofre.
+    token = ""
+    for service in ("op-service-account", f"op-service-account-{slug}"):
+        found = subprocess.run(
+            ["security", "find-generic-password", "-a", "cofre", "-s", service, "-w"],
+            capture_output=True, text=True,
+        )
+        if found.returncode == 0 and found.stdout.strip():
+            token = found.stdout.strip()
+            break
+    if not token:
+        die("nenhuma Service Account no Chaveiro; rode /cofre setup")
     env = dict(os.environ)
     env["OP_SERVICE_ACCOUNT_TOKEN"] = token
     return env

@@ -1,10 +1,12 @@
 #!/bin/sh
-# Guarda um segredo novo na fila do cofre, no Chaveiro do macOS, sem passar pelo 1Password.
+# Guarda um segredo novo no cofre sem pedir a digital do 1Password.
 # Uso: <comando que escreve o valor> | cofre-put <cofre> <item> [campo]
-# O valor vem só pelo stdin e entra no Chaveiro pelo stdin do `security -i`: nunca vai para
-# argumento de processo, arquivo ou terminal. O índice ~/.config/cofre/<slug>.fila guarda só
-# "<item>/<campo>". O cofre-run entrega a fila junto com o 1Password, e o cofre-sync leva a fila
-# para o 1Password quando a digital estiver disponível.
+#
+# Com a conta de serviço do cofre-setup, ou a de escrita do cofre (cofre.sh <cofre> --escrita), o
+# valor vai direto para o 1Password por ela: o item é criado, ou o campo é trocado no item que já existe, e o tamanho é
+# conferido antes de terminar. Sem ela, o valor vai para a fila no Chaveiro do macOS (o cofre-run
+# entrega a fila, e o cofre-sync a leva ao 1Password quando a digital estiver disponível).
+# O valor vem só pelo stdin e nunca vai para argumento de processo nem para o terminal.
 set -eu
 
 die() { echo "cofre-put: $*" >&2; exit 2; }
@@ -22,6 +24,7 @@ slug="$(printf '%s' "$vault" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+
 [ -n "$slug" ] || die "nome de cofre inválido: $vault"
 dir="${COFRE_CONFIG_DIR:-$HOME/.config/cofre}"
 index="$dir/$slug.fila"
+tpl="$dir/$slug.env.tpl"
 service="cofre-fila/$slug/$item/$field"
 
 value="$(cat)"
@@ -32,7 +35,58 @@ case "$value" in
   *"$nl"*) die "valor com quebra de linha não cabe no Chaveiro por esta via" ;;
 esac
 
-# Escapa para a string entre aspas do `security -i`.
+# Nome da variável no template: o do item para o campo credential, senão <ITEM>_<CAMPO>.
+if [ "$field" = credential ]; then var="$item"; else var="${item}_$(printf '%s' "$field" | tr '[:lower:].-' '[:upper:]__')"; fi
+var="$(printf '%s' "$var" | tr -c 'A-Za-z0-9_\n' '_')"
+
+# A conta de serviço do cofre-setup lê e grava; a do cofre grava só com a marca de --escrita.
+OP_SERVICE_ACCOUNT_TOKEN="$(security find-generic-password -a cofre -s "op-service-account" -w 2>/dev/null)" \
+  || OP_SERVICE_ACCOUNT_TOKEN=""
+if [ -z "$OP_SERVICE_ACCOUNT_TOKEN" ] && [ -f "$dir/$slug.escrita" ]; then
+  OP_SERVICE_ACCOUNT_TOKEN="$(security find-generic-password -a cofre -s "op-service-account-$slug" -w 2>/dev/null)" \
+    || die "a Service Account do cofre \"$vault\" não está no Chaveiro (rode cofre-setup)"
+fi
+if [ -n "$OP_SERVICE_ACCOUNT_TOKEN" ]; then
+  command -v op >/dev/null 2>&1 || die "1Password CLI (op) não encontrado"
+  command -v jq >/dev/null 2>&1 || die "jq não encontrado"
+  export OP_SERVICE_ACCOUNT_TOKEN
+  work="$(mktemp -d "${TMPDIR:-/tmp}/cofre-put.XXXXXX")"
+  chmod 700 "$work"
+  trap 'rm -rf "$work"' EXIT
+  # O JSON com o valor só existe no pipe e, para o edit, num arquivo da pasta 700 que some no fim.
+  if current="$(op item get "$item" --vault "$vault" --format json 2>/dev/null)"; then
+    printf '%s' "$value" | jq -Rc --argjson it "$current" --arg id "$field" '. as $v | $it |
+      if any(.fields[]?; .id == $id) then .fields |= map(if .id == $id then .value = $v else . end)
+      else .fields += [{id:$id, label:$id, type:"CONCEALED", value:$v}] end' >"$work/item.json"
+    unset current
+    # O op recusa template e stdin juntos: o stdin deste script é um pipe, então fecha aqui.
+    op item edit "$item" --vault "$vault" --template="$work/item.json" </dev/null >/dev/null \
+      || die "o 1Password recusou trocar \"$item/$field\" (a Service Account grava neste cofre?)"
+  else
+    printf '%s' "$value" | jq -Rc --arg t "$item" --arg id "$field" \
+      '{title:$t, category:"API_CREDENTIAL", fields:[{id:$id, label:$id, type:"CONCEALED", value:.}]}' |
+      op item create --vault "$vault" --format json >/dev/null \
+      || die "o 1Password recusou criar \"$item\" (a Service Account grava neste cofre?)"
+  fi
+  rm -f "$work/item.json"
+  want="$(printf '%s' "$value" | wc -c | tr -d ' ')"
+  got="$(op read "op://$vault/$item/$field" 2>/dev/null | tr -d '\n' | wc -c | tr -d ' ')"
+  unset value
+  [ "$want" = "$got" ] || die "\"$item/$field\" não chegou inteiro ao 1Password ($got de $want caracteres)"
+  # Se o item estava na fila, a fila sai: o 1Password já tem o valor conferido.
+  if [ -f "$index" ] && grep -qxF "$item/$field" "$index"; then
+    security delete-generic-password -a cofre -s "$service" >/dev/null 2>&1 || true
+    grep -vxF "$item/$field" "$index" >"$index.tmp" || true
+    mv "$index.tmp" "$index"
+    [ -s "$index" ] || rm -f "$index"
+  fi
+  mkdir -p "$dir"
+  [ -f "$tpl" ] && grep -q "^$var=" "$tpl" || printf '%s="op://%s/%s/%s"\n' "$var" "$vault" "$item" "$field" >>"$tpl"
+  echo "cofre-put: $item/$field gravado no 1Password (\"$vault\") pela Service Account e conferido; variável $var"
+  exit 0
+fi
+
+# Sem Service Account de escrita: fila no Chaveiro. Escapa para a string entre aspas do `security -i`.
 quoted="$(printf '%s' "$value" | sed 's/\\/\\\\/g; s/"/\\"/g')"
 printf 'add-generic-password -U -a cofre -s "%s" -l "cofre %s %s/%s" -w "%s"\n' \
   "$service" "$vault" "$item" "$field" "$quoted" | security -i >/dev/null 2>&1 \

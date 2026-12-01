@@ -3,8 +3,12 @@
 # Uso: cofre-sync <cofre> [--dry-run]
 # Cada item da fila vira um item API Credential no cofre, com um campo por "<item>/<campo>". O
 # JSON vai por pipe ao `op item create`; nenhum valor vai para argumento, arquivo ou terminal.
-# Item que já existe no 1Password não é sobrescrito: o script para e diz qual é.
-# Depois de criado, o segredo sai do Chaveiro e do índice, e a referência entra no template.
+# Item que já existe no 1Password só é trocado se os campos da fila estiverem vazios nele (sobra de
+# um sync que falhou): ele é apagado de vez e nasce de novo. Arquivar não serve: um item arquivado
+# com o mesmo título faz o op://<cofre>/<título> resolver para ele, e a Service Account se recusa a
+# ler. Com valor, o script para e diz qual é. Depois de criado, cada campo é conferido pela Service
+# Account, pelo id do item novo (o tamanho tem de bater com o do Chaveiro); só então o segredo sai
+# do Chaveiro e do índice, e a referência entra no template.
 set -eu
 
 die() { echo "cofre-sync: $*" >&2; exit 2; }
@@ -15,12 +19,41 @@ dry=0
 [ "${2:-}" = "--dry-run" ] && dry=1
 command -v op >/dev/null 2>&1 || die "1Password CLI (op) não encontrado"
 command -v jq >/dev/null 2>&1 || die "jq não encontrado"
+command -v cofre-run >/dev/null 2>&1 || die "cofre-run não encontrado (rode cofre.sh antes)"
 
 slug="$(printf '%s' "$vault" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
 dir="${COFRE_CONFIG_DIR:-$HOME/.config/cofre}"
 index="$dir/$slug.fila"
 tpl="$dir/$slug.env.tpl"
 [ -s "$index" ] || { echo "cofre-sync: a fila de \"$vault\" está vazia"; exit 0; }
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/cofre-sync.XXXXXX")"
+chmod 700 "$work"
+trap 'rm -rf "$work"' EXIT
+
+# Com a conta de serviço do cofre-setup, ou a de escrita do cofre (--escrita), o op grava por ela,
+# sem digital. Sem nenhuma das duas, grava pela conta pessoal, com a digital.
+if token="$(security find-generic-password -a cofre -s "op-service-account" -w 2>/dev/null)"; then
+  OP_SERVICE_ACCOUNT_TOKEN="$token"
+  export OP_SERVICE_ACCOUNT_TOKEN
+elif [ -f "$dir/$slug.escrita" ]; then
+  OP_SERVICE_ACCOUNT_TOKEN="$(security find-generic-password -a cofre -s "op-service-account-$slug" -w 2>/dev/null)" \
+    || die "a Service Account do cofre \"$vault\" não está no Chaveiro"
+  export OP_SERVICE_ACCOUNT_TOKEN
+fi
+unset token
+
+# Tamanho do campo no 1Password, lido pela Service Account (sem a fila: a pasta de config é vazia).
+# $1 é o título ou o id do item. Campo ou item que não existe = 0. Só o número sai daqui.
+op_len() {
+  printf 'V="op://%s/%s/%s"\n' "$vault" "$1" "$2" >"$work/check.tpl"
+  # shellcheck disable=SC2016 # o ${#V} é do sh de dentro do cofre-run
+  COFRE_CONFIG_DIR="$work" cofre-run "$vault" --env-file "$work/check.tpl" -- sh -c 'printf %s "${#V}"' 2>/dev/null || printf 0
+}
+# Tamanho do campo na fila do Chaveiro.
+kc_len() {
+  security find-generic-password -a cofre -s "cofre-fila/$slug/$1/$2" -w 2>/dev/null | tr -d '\n' | wc -c | tr -d ' '
+}
 
 items="$(cut -d/ -f1 "$index" | sort -u)"
 for item in $items; do
@@ -30,20 +63,32 @@ for item in $items; do
     continue
   fi
   if op item get "$item" --vault "$vault" >/dev/null 2>&1; then
-    die "\"$item\" já existe em \"$vault\": confira o item no app e apague-o da fila com cofre-put de novo, ou renomeie"
+    for field in $fields; do
+      [ "$(op_len "$item" "$field")" = 0 ] ||
+        die "\"$item\" já existe em \"$vault\" com valor em \"$field\": confira o item no app, ou renomeie na fila"
+    done
+    op item delete "$item" --vault "$vault" >/dev/null || die "não consegui apagar \"$item\", que está vazio"
+    echo "cofre-sync: \"$item\" estava vazio no 1Password e foi apagado"
   fi
-  # Monta o JSON campo a campo; cada valor entra no jq pelo stdin.
+  # Monta o JSON campo a campo; cada valor entra no jq pelo stdin e é capturado antes do acumulado.
   json='{"fields":[]}'
   for field in $fields; do
     json="$(security find-generic-password -a cofre -s "cofre-fila/$slug/$item/$field" -w 2>/dev/null |
       jq -Rc --argjson acc "$json" --arg id "$field" \
-        '$acc | .fields += [{id:$id, label:$id, type:"CONCEALED", value:.}]')" \
+        '. as $v | $acc | .fields += [{id:$id, label:$id, type:"CONCEALED", value:$v}]')" \
       || die "não consegui ler $item/$field do Chaveiro"
   done
-  printf '%s' "$json" | jq -c --arg t "$item" '{title:$t, category:"API_CREDENTIAL"} + .' |
-    op item create --vault "$vault" --format json >/dev/null ||
-    die "o 1Password recusou criar \"$item\" (a digital foi aceita?)"
+  id="$(printf '%s' "$json" | jq -c --arg t "$item" '{title:$t, category:"API_CREDENTIAL"} + .' |
+    op item create --vault "$vault" --format json | jq -r '.id // empty')" || true
+  [ -n "$id" ] || die "o 1Password recusou criar \"$item\" (a digital foi aceita?)"
   unset json
+  # Confere cada campo antes de apagar o Chaveiro: o tamanho no 1Password tem de bater.
+  for field in $fields; do
+    want="$(kc_len "$item" "$field")"
+    got="$(op_len "$id" "$field")"
+    [ "$want" -gt 0 ] && [ "$want" = "$got" ] ||
+      die "\"$item/$field\" não chegou inteiro ao 1Password ($got de $want caracteres); a fila continua no Chaveiro"
+  done
   for field in $fields; do
     security delete-generic-password -a cofre -s "cofre-fila/$slug/$item/$field" >/dev/null 2>&1 || true
     grep -vxF "$item/$field" "$index" >"$index.tmp" || true
@@ -52,6 +97,6 @@ for item in $items; do
     var="$(printf '%s' "$var" | tr -c 'A-Za-z0-9_\n' '_')"
     [ -f "$tpl" ] && grep -q "^$var=" "$tpl" || printf '%s="op://%s/%s/%s"\n' "$var" "$vault" "$item" "$field" >>"$tpl"
   done
-  echo "cofre-sync: \"$item\" criado em \"$vault\" e retirado da fila"
+  echo "cofre-sync: \"$item\" criado em \"$vault\", conferido e retirado da fila"
 done
 [ -s "$index" ] || rm -f "$index"
