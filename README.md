@@ -2,7 +2,7 @@
 
 A single home for all my agent skills — centralized so everything installs the same way, from one place. Built to work with **Claude Code, Codex, OpenCode, Cursor**, and every other agent supported by the open [`skills`](https://github.com/vercel-labs/skills) ecosystem.
 
-**49 skills**, installable one by one — you only ever load what the current task needs.
+**50 skills**, installable one by one — you only ever load what the current task needs.
 
 ## Catalog
 
@@ -15,6 +15,7 @@ A single home for all my agent skills — centralized so everything installs the
 | Skill | What it does |
 | ----- | ------------ |
 | [`groom-me`](./skills/groom-me/) | A **non-technical grooming interview** that confirms intended behavior *before* any business-rule change. |
+| [`meta-ads-playbook`](./skills/meta-ads-playbook/) | Plan, create, audit and review Meta ads for any product, following how Meta delivery works today (creative-led targeting, Conversions API, Advantage+). Sets up measurement for a new product before the first ad. |
 
 ### HTML artifacts
 | Skill | What it does |
