@@ -51,8 +51,8 @@ also load `cascade-flow` (§12.3). **If `humanizer` or
 `ponytail` is not installed, the rules in §0.1 and §0.2 still bind.** The PR
 visual section keeps the condensed `show-me` fallback in §3.4. **Comment views
 and the operator briefing do not.** If `--show-me` or `--show-me-comments` is
-on and `show-me` cannot load: print an alert that names `show-me` and the
-install line `npx skills add FelipeOFF/skills --skill=show-me`, emit no HTML,
+on and `show-me` cannot load: print an alert that names `show-me` and the note
+that it is no longer in the `FelipeOFF/skills` catalog, emit no HTML,
 do not invent a comment view, skip the operator briefing (do not fake views),
 and continue the rest of the pipeline (§4.3, §5.8, §3.7). Print that alert
 once per run. **`unslop` is different:** when `--unslop` is on and the skill
@@ -680,7 +680,8 @@ approve.>
    tree, call tree, markdown diff}, **at most two**. Never HTML — GitHub and
    GitLab will not render it in the description.
 3. If `show-me` is missing, print an alert once this run that names `show-me`
-   and the install line `npx skills add FelipeOFF/skills --skill=show-me`. Then,
+   and the note that
+`show-me` is no longer in the `FelipeOFF/skills` catalog. Then,
    for the **PR visual section only**, do the same by hand: pick at most two of
    those views. A one-line config change gets a small view, not a sequence
    diagram. A large diff gets the slice the reviewer needs, not a map of the
@@ -854,8 +855,8 @@ comment already on the PR still gets quote + one view. Prefer the inventory
 file for timing (after inventory, before code), not as a filter.
 
 **Missing `show-me` skill.** If `--show-me-comments` is on and the Skill tool
-cannot load `show-me`: print an alert that names `show-me` and the install
-line `npx skills add FelipeOFF/skills --skill=show-me` (once per run, same
+cannot load `show-me`: print an alert that names `show-me` and the note that
+`show-me` is no longer in the `FelipeOFF/skills` catalog (once per run, same
 alert as §3.4 / §4.3). Skip the briefing. Do not fake views. Do not emit
 HTML. Continue the rest of the pipeline.
 
@@ -929,7 +930,7 @@ cart.ts
 4. `--auto --show-me-comments` or no TTY → write `.pr-autopilot/<PR>/operator-briefing.md`, do not prompt, continue.
 5. Inline comment → block starts with `` `path:line` ``, then quoted remark, then exactly one comment view.
 6. Top-level comment → no path line; quote + one view. Do not invent `path:line`.
-7. `--show-me-comments` and `show-me` missing → one alert naming `show-me` plus `npx skills add FelipeOFF/skills --skill=show-me`; no briefing; no fake views; pipeline continues.
+7. `--show-me-comments` and `show-me` missing → one alert naming `show-me` plus the note that it is no longer in the `FelipeOFF/skills` catalog; no briefing; no fake views; pipeline continues.
 8. `--auto` without `--show-me-comments` → no operator briefing.
 9. `brief()` output is never posted to the PR. Never HTML.
 10. `state.json.show_me_comments` is whether the flag is on **this invocation** (do not inherit `true`).
@@ -1148,8 +1149,8 @@ filled when the skill loaded, or omitted when it did not. The Author does not
 write finding bodies.
 
 **Missing `show-me` skill.** If `--show-me` is on and the Skill tool cannot load
-`show-me`: print an alert that names `show-me` and the install line
-`npx skills add FelipeOFF/skills --skill=show-me` (once per run, same alert as
+`show-me`: print an alert that names `show-me` and the note that
+`show-me` is no longer in the `FelipeOFF/skills` catalog (once per run, same alert as
 §3.4 / §3.7). Do not emit HTML. Do not silently invent comment views. Post the findings
 as prose + marker. Continue the rest of the pipeline (PR created, review posted,
 resolve if that flag is on). The PR visual section still uses the condensed
@@ -1178,7 +1179,7 @@ map of the repo.
 
 1. `--review` without `--show-me` → each finding is humanized prose + marker last line; no mermaid / file tree / call tree / markdown-diff view.
 2. `--show-me --review`, skill present → each finding (code track and test track) has exactly one of those four shapes; marker last line; PR visual section still `apply()` from §3.4 (≤2 views, opener bit-identical).
-3. `--show-me --review`, skill missing → one alert naming `show-me` plus `npx skills add FelipeOFF/skills --skill=show-me`; findings posted with no comment view and no HTML; pipeline continues; PR visual section still uses the §3.4 fallback.
+3. `--show-me --review`, skill missing → one alert naming `show-me` plus the note that it is no longer in the `FelipeOFF/skills` catalog; findings posted with no comment view and no HTML; pipeline continues; PR visual section still uses the §3.4 fallback.
 4. `--show-me` without `--review` → no review comments generated; PR visual section only.
 5. Finding body with a comment view → last non-empty line is `<!-- pr-autopilot:severity=… -->`.
 6. Draft finding with two views → posted body keeps the first, drops the second; marker still last.
@@ -2455,8 +2456,8 @@ marker (or an old status-tag reply: ✅ FIXED / 🛑 REFUTED / ⏸ DEFERRED /
 NOISE stays without a reply. A comment view is not a reason to answer either.
 
 **Missing `show-me` skill.** If `--show-me` is on and the Skill tool cannot
-load `show-me`: print an alert that names `show-me` and the install line
-`npx skills add FelipeOFF/skills --skill=show-me` (once per run, same alert
+load `show-me`: print an alert that names `show-me` and the note that
+`show-me` is no longer in the `FelipeOFF/skills` catalog (once per run, same alert
 as §3.4 / §4.3). Do not emit HTML. Do not silently invent comment views.
 Post the reply or CI triage as prose + marker. Continue the rest of the
 pipeline. The PR visual section still uses the condensed fallback in §3.4.
@@ -2615,7 +2616,7 @@ Merge only when `--merge`/`--auto` is set; always skip if `--draft`. Update `sta
 | Cascade verification fail | Halt the forest. Do not start the next item. Independent later roots stay pending. Tree lists opened / failed / pending |
 | Cascade `--review` without `--resolve`, BLOCKER | Same halt as verification fail |
 | Cascade requested stages of current unfinished | Do not start the next work item |
-| `--show-me` and `show-me` skill missing | Alert once naming `show-me` plus `npx skills add FelipeOFF/skills --skill=show-me`. PR visual section still uses the condensed fallback in §3.4. No HTML. No silent fake comment views. Pipeline continues |
+| `--show-me` and `show-me` skill missing | Alert once naming `show-me` plus the note that it is no longer in the `FelipeOFF/skills` catalog. PR visual section still uses the condensed fallback in §3.4. No HTML. No silent fake comment views. Pipeline continues |
 | `--show-me-comments` and `show-me` skill missing | Same alert + npx line as `--show-me`. Skip the operator briefing. Do not fake views. Do not post anything as a briefing. Pipeline continues |
 | `--unslop` and `unslop` skill missing | Alert that names `unslop` and `npx skills add https://github.com/cursor/plugins --skill=unslop`. Do not fake the pass. Continue; posted prose stays humanizer-only |
 | `--show-me --review` | Each Reviewer finding (code + test track) gets exactly one comment view (§4.3). Marker last line. PR visual section unchanged |
@@ -2910,7 +2911,7 @@ On a `--show-me` or `--show-me-comments` run where `show-me` cannot load, also
 print (once):
 
 ```
-[1/6] show-me skill missing — skipped comment views. npx skills add FelipeOFF/skills --skill=show-me
+[1/6] show-me skill missing — skipped comment views. show-me is no longer in the FelipeOFF/skills catalog
 ```
 
 The PR visual section still uses the §3.4 fallback. The operator briefing is

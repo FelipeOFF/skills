@@ -51,8 +51,6 @@ Com um argumento só, rode `sh "<pasta desta skill>/scripts/cofre.sh" "<cofre>"`
 
 ## Guardar um segredo
 
-## O que fazer
-
 1. Rode o script da skill com os argumentos do usuário, entre aspas:
    ```sh
    sh "<pasta desta skill>/scripts/cofre.sh" "<cofre>" "<op://...>" ["<título>"]
@@ -77,9 +75,9 @@ Com a conta do `/cofre setup`, o `cofre-put` grava direto no 1Password por ela: 
 
 Ao apagar um item do cofre, tire a linha dele do template `~/.config/cofre/<slug>.env.tpl`: um item citado que não existe derruba o `cofre-run` inteiro.
 
-## Sem o setup: uma conta por cofre (modo antigo)
+## Sem o setup: uma conta por cofre
 
-Antes do `/cofre setup`, cada cofre tinha a própria Service Account, só de leitura, no item `op-service-account-<slug>` do Chaveiro. Os scripts ainda aceitam esse modo quando não há a conta do setup:
+Sem a conta do `/cofre setup`, os scripts usam a Service Account só de leitura de cada cofre, no item `op-service-account-<slug>` do Chaveiro:
 
 - `/cofre <cofre> --escrita` troca a conta do cofre por uma de leitura e escrita (`cofre-<slug>-escrita`) e grava a marca `~/.config/cofre/<slug>.escrita`; com ela, o `cofre-put` grava direto.
 - Sem conta que grave, o `cofre-put` põe o segredo na fila do Chaveiro, descrita abaixo.
@@ -88,16 +86,11 @@ O `/cofre setup` substitui os dois: ele tira do Chaveiro os tokens antigos dos c
 
 ## A fila no Chaveiro (sem conta que grave)
 
-Sem uma conta que grave, quando o app do 1Password não pode pedir a digital, segredo novo não entra no 1Password. Ele vai para a fila do cofre, no Chaveiro do macOS:
-
-```sh
-<comando que gera ou recebe o valor> | cofre-put "<cofre>" <item> [campo]   # campo padrão: credential
-```
+Sem uma conta que grave, quando o app do 1Password não pode pedir a digital, o mesmo `cofre-put` põe o segredo na fila do cofre, no Chaveiro do macOS, em vez do 1Password.
 
 - O valor entra só pelo stdin e vai ao Chaveiro pelo stdin do `security -i`: nunca é argumento de processo, arquivo ou saída. O índice `~/.config/cofre/<slug>.fila` guarda só `<item>/<campo>`.
 - O `cofre-run` entrega a fila junto com o 1Password. Linha de template que aponta para `op://<cofre>/<item>/<campo>` de um item da fila sai do template e a variável vem do Chaveiro, então os templates já podem citar o item final. Sem `--env-file`, item da fila que nenhum template cita também entra, com o nome do item (campo `credential`) ou `<ITEM>_<CAMPO>`. Com `--env-file`, só o que o template cita.
 - Quando a digital estiver disponível, `cofre-sync "<cofre>"` cria cada item no 1Password (API Credential, um campo por entrada), tira o segredo do Chaveiro e do índice e acrescenta a referência ao template. `--dry-run` só lista. Item que já existe no 1Password não é sobrescrito.
-- Para obter um valor de uma API sem que ele apareça na conversa, faça a chamada e o `cofre-put` no mesmo pipe (ex.: `curl ... | jq -r .result.value | cofre-put ...`). Valor que só uma ferramenta do agente devolve (MCP, página) passa pela conversa: diga isso ao usuário e prefira girar o segredo depois.
 
 Troca de segurança, que deve ser dita ao usuário: na fila, o segredo fica no Chaveiro do usuário, legível por qualquer processo dele, sem a digital; e não tem o histórico nem o compartilhamento do 1Password. Leve a fila ao 1Password assim que der.
 

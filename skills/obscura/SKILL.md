@@ -1,6 +1,6 @@
 ---
 name: obscura
-description: Use when scraping the web, driving headless browser automation, or running E2E tests from Claude Code. Obscura is a Rust-based, drop-in headless Chrome replacement (~30 MB) compatible with Puppeteer and Playwright via the Chrome DevTools Protocol. Trigger when the user mentions web scraping, headless browser, Puppeteer/Playwright, anti-bot/anti-detection, CDP, JS rendering, parallel page fetching, E2E tests for a React/Vue/Next/SPA frontend, or `obscura`/`obscura serve`/`obscura fetch`.
+description: Use when scraping the web, driving headless browser automation from a script, or running a repo's own Playwright/Puppeteer suite on a lighter engine. Obscura is a Rust headless browser that speaks the Chrome DevTools Protocol to Puppeteer and Playwright without a Chromium browser process. Trigger when the user mentions web scraping, a headless browser, anti-bot/anti-detection, CDP, JS rendering, parallel page fetching, or `obscura`/`obscura serve`/`obscura fetch`. To check a UI by hand in a real browser, use the harness's Playwright MCP instead.
 ---
 
 # Obscura — Headless Browser for AI Agents and Web Scraping
@@ -12,8 +12,8 @@ description: Use when scraping the web, driving headless browser automation, or 
 
 Obscura is an open-source headless browser engine written in Rust. It runs real
 JavaScript via V8, speaks the Chrome DevTools Protocol, and works as a
-drop-in replacement for headless Chrome with Puppeteer and Playwright — but
-uses ~30 MB of memory instead of 200+ MB and starts instantly.
+drop-in replacement for headless Chrome with Puppeteer and Playwright, without
+starting a Chromium browser process.
 
 Use this skill whenever you need to:
 
@@ -30,6 +30,7 @@ Use this skill whenever you need to:
 | User wants to scrape one URL with JS rendering | `obscura fetch <url>` |
 | User wants to scrape many URLs in parallel | `obscura scrape url1 url2 ...` |
 | User has a Puppeteer/Playwright script | Start `obscura serve` and connect via CDP |
+| Target is a local dev server | Add `--allow-private-network` |
 | Page is bot-protected | Add `--stealth` |
 | User asks about anti-detect / fingerprinting | Recommend stealth build |
 
@@ -70,12 +71,15 @@ page and extract it. Add the binary to `PATH`.
 ```bash
 git clone https://github.com/h4ckf0r0day/obscura.git
 cd obscura
-cargo build --release --features stealth
+cargo build --release -p obscura-cli --bins --features render,stealth
 # Binary: ./target/release/obscura
 ```
 
-Requires Rust 1.75+ ([rustup.rs](https://rustup.rs)). First build takes ~5 min
-because V8 compiles from source — subsequent builds are cached.
+Requires current stable Rust ([rustup.rs](https://rustup.rs)). The stealth
+build also compiles BoringSSL, so it needs CMake, Clang and the libclang/LLVM
+development libraries. The first build is slow because V8 compiles from
+source; later builds are cached. Prebuilt stealth binaries are the release
+archives with the `-stealth` suffix; the default archives have no stealth.
 
 ### Verify
 
@@ -108,7 +112,7 @@ obscura fetch https://example.com --wait-until networkidle0
 obscura fetch https://example.com --selector ".article-body"
 ```
 
-`--dump` accepts: `html`, `text`, `links`.
+`--dump` accepts: `html`, `text`, `links`, `markdown`, `assets`, `original`.
 `--wait-until` accepts: `load`, `domcontentloaded`, `networkidle0`.
 
 ### 2. Scrape many URLs in parallel
@@ -180,6 +184,17 @@ console.log(await page.title());
 await browser.close();
 ```
 
+### Pointing Obscura at localhost
+
+Obscura blocks private and internal IPs by default (SSRF protection). For a
+local dev server, add `--allow-private-network` (or set
+`OBSCURA_ALLOW_PRIVATE_NETWORK=1`):
+
+```bash
+obscura fetch http://127.0.0.1:3000 --allow-private-network --dump text
+obscura serve --port 9222 --allow-private-network
+```
+
 ### 4. Form submission & login
 
 Obscura handles POSTs, follows 302 redirects, and maintains cookies natively.
@@ -195,11 +210,10 @@ await page.evaluate(() => {
 
 ## React (and any SPA) E2E Testing with Playwright + Obscura
 
-This is the most common Claude-Code use case. The agent already has access to
-the user's frontend repo and is asked to validate a feature ponta-a-ponta —
-not just unit tests, but real browser interaction (login, form submit,
-navigation, asserting UI). Use Obscura as a drop-in Chrome replacement so
-tests run 5–10× faster with ~1/7 of the memory.
+This workflow runs the repo's own Playwright suite with Obscura in place of
+the bundled Chromium, so the run is lighter and needs no Chromium download.
+To look at a page or click through a flow by hand, use the harness's
+Playwright MCP; this section is for the suite the repo keeps in code.
 
 This section is **stack-agnostic**: works with React, Vue, Svelte, Next.js,
 Remix, Nuxt, Astro, plain HTML, and anything else that runs in a browser.
@@ -207,17 +221,14 @@ Playwright doesn't care what framework rendered the DOM.
 
 ### When to invoke this workflow
 
-The agent should reach for this whenever any of these is true:
+Use this workflow when:
 
-- The user changed code under a frontend route (`src/pages/**`, `app/**`,
-  `client/src/features/**`, `routes/**`)
-- The user asks to "test the flow", "validate the page", "make sure login
-  still works", "check the UI ponta-a-ponta"
-- A unit test is green but the user reports a runtime / integration bug
+- The user asks to run or write the E2E suite on Obscura, or to speed up an
+  existing Playwright suite
+- A unit test is green but the user reports a runtime / integration bug and
+  the repo already has a Playwright suite to cover it
   (form not submitting, redirect loop, modal not closing, toast still
   showing the wrong message)
-- The agent is about to claim a frontend task is done and the project
-  has Playwright already configured
 
 ### Decision tree before running anything
 
@@ -276,7 +287,7 @@ helper script that starts/stops it around the test run:
 // package.json
 {
   "scripts": {
-    "obscura:start": "obscura serve --port 9222 --stealth &",
+    "obscura:start": "obscura serve --port 9222 --allow-private-network &",
     "obscura:stop": "pkill -f 'obscura serve' || true",
     "e2e:fast": "bash ./scripts/run-e2e-obscura.sh"
   }
@@ -287,7 +298,9 @@ helper script that starts/stops it around the test run:
 #!/usr/bin/env bash
 # scripts/run-e2e-obscura.sh
 set -e
-obscura serve --port 9222 --stealth &
+# --allow-private-network: the dev server is on localhost, which Obscura
+# blocks by default. No --stealth: it would block the app's own trackers.
+obscura serve --port 9222 --allow-private-network &
 OBSCURA_PID=$!
 trap "kill $OBSCURA_PID 2>/dev/null || true" EXIT
 # Wait until the CDP server is reachable (max 5s)
@@ -411,7 +424,7 @@ trace timeline.
 
 | Symptom | Likely Cause | Fix |
 |---|---|---|
-| Test passes locally, fails in CI | Race with hydration | Use `await page.waitForLoadState("networkidle")` after `goto` |
+| Test passes locally, fails in CI | Race with hydration | Assert on something that only works after hydration (`await expect(page.getByRole("button", { name: /entrar/i })).toBeEnabled()`); Playwright discourages `waitForLoadState("networkidle")` |
 | Click hits wrong element | Same role appears twice (header + sidebar) | Scope with `page.getByRole("main").getByRole(...)` |
 | Form submit silently no-ops | RHF / Zod async validation | Use `page.getByRole("button").click()` then `expect(toast).toBeVisible()`; don't assert URL immediately |
 | `localStorage` is empty in next test | Each test gets a fresh context | Use `test.beforeEach` to seed, or Playwright fixtures |
@@ -421,15 +434,14 @@ trace timeline.
 ### CI tips
 
 In GitHub Actions (or any CI), add Obscura as a download step. The
-binary is small, the install is fast, and you stop paying the
-~300 MB Chromium download per job:
+binary is small and you skip the Chromium download per job:
 
 ```yaml
 - name: Install Obscura
   run: |
     curl -L -o /tmp/obscura.tar.gz \
       https://github.com/h4ckf0r0day/obscura/releases/latest/download/obscura-x86_64-linux.tar.gz
-    tar xzf /tmp/obscura.tar.gz -C /usr/local/bin/
+    sudo tar xzf /tmp/obscura.tar.gz -C /usr/local/bin/
 - name: Run E2E with Obscura
   run: npm run e2e:fast
 ```
@@ -437,9 +449,9 @@ binary is small, the install is fast, and you stop paying the
 ### What the agent must NOT do
 
 - Do not run `npx playwright install` if Obscura is going to drive the
-  tests — that downloads ~300 MB of Chromium for nothing.
+  tests — that downloads Chromium for nothing.
 - Do not modify existing E2E specs to make them pass; if a spec fails,
-  the bug is in the app code 95% of the time.
+  the bug is usually in the app code.
 - Do not hard-code `setTimeout` waits in tests. Use `expect(...).toPass()`
   or built-in auto-waiting locators.
 - Do not commit `.env` files with real credentials for E2E. Use
@@ -447,31 +459,20 @@ binary is small, the install is fast, and you stop paying the
 - Do not start `obscura serve` and forget to kill it. Always use the
   `trap` pattern in the helper script.
 
-### Decision shortcut for the agent
-
-When the user says "rode os testes" or "valide o fluxo" on a frontend
-project, the agent should:
-
-1. Detect Playwright (`grep -q '"@playwright/test"' package.json`).
-2. Detect Obscura (`command -v obscura`).
-3. If both present → `npm run e2e:fast` (or equivalent).
-4. If only Playwright → `npm run e2e` and recommend installing Obscura.
-5. If neither → ask the user before scaffolding.
-
 ## Stealth Mode
 
-Build with `--features stealth` (or use the stealth release binary) and run
-with `--stealth`.
+Use a `-stealth` release archive or build with `--features render,stealth`,
+then run with `--stealth`.
 
 What it does:
 
 - Per-session fingerprint randomization (GPU, screen, canvas, audio, battery)
-- Realistic `navigator.userAgentData` (Chrome 145, high-entropy values)
+- Realistic `navigator.userAgentData` (recent Chrome version, high-entropy values)
 - `event.isTrusted = true` for dispatched events
 - Hidden internal properties (`Object.keys(window)` is safe)
 - Native function masking (`Function.prototype.toString()` returns `[native code]`)
-- `navigator.webdriver = undefined` (matches real Chrome)
-- Blocks 3,520 tracker / analytics / fingerprinting domains
+- `navigator.webdriver = false`
+- Blocks a built-in list of tracker / analytics / fingerprinting domains
 
 ## CLI Reference Cheat Sheet
 
@@ -483,13 +484,14 @@ What it does:
 | `--proxy` | — | HTTP/SOCKS5 proxy URL |
 | `--stealth` | off | Anti-detection + tracker blocking |
 | `--workers` | `1` | Parallel worker processes |
-| `--obey-robots` | off | Respect robots.txt |
+| `--obey-robots` | off | Respect robots.txt (global flag) |
+| `--allow-private-network` | off | Allow localhost / private IPs (global flag) |
 
 ### `obscura fetch <URL>`
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--dump` | `html` | `html` \| `text` \| `links` |
+| `--dump` | `html` | `html` \| `text` \| `links` \| `markdown` \| `assets` \| `original` |
 | `--eval` | — | JS expression to evaluate |
 | `--wait-until` | `load` | `load` \| `domcontentloaded` \| `networkidle0` |
 | `--selector` | — | Wait for CSS selector |
@@ -535,8 +537,8 @@ When the user asks for web automation, choose this way:
 ## Anti-Patterns
 
 - Do **not** use Obscura against sites whose terms of service forbid scraping.
-- Do **not** disable `--obey-robots` on third-party sites in production
-  pipelines without consent.
+- Pass `--obey-robots` (off by default) for third-party sites in production
+  pipelines unless the site owner agreed otherwise.
 - Do **not** treat stealth mode as a bypass for paywalls or auth — it only
   hides the fact that the browser is automated, not the fact that requests
   are made.
@@ -549,8 +551,9 @@ When the user asks for web automation, choose this way:
 |---|---|---|
 | `connection refused` from Puppeteer | Server not running | `obscura serve --port 9222` first |
 | Page renders empty HTML | JS hasn't finished | Add `--wait-until networkidle0` |
-| Site detects automation | webdriver leak | Build with `--features stealth`, run with `--stealth` |
-| Build fails on `v8` | Rust < 1.75 | `rustup update stable` |
+| Site detects automation | webdriver leak | Use the `-stealth` build, run with `--stealth` |
+| `localhost` / `127.0.0.1` refused or blocked | Private-network block (SSRF protection) | Add `--allow-private-network` |
+| Build fails on `v8` | Outdated Rust toolchain | `rustup update stable` |
 | Slow first build | V8 compiling | Expected ~5 min, cached after |
 
 ## References
