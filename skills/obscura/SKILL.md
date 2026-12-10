@@ -207,17 +207,13 @@ Playwright doesn't care what framework rendered the DOM.
 
 ### When to invoke this workflow
 
-The agent should reach for this whenever any of these is true:
+Use this workflow when:
 
-- The user changed code under a frontend route (`src/pages/**`, `app/**`,
-  `client/src/features/**`, `routes/**`)
 - The user asks to "test the flow", "validate the page", "make sure login
   still works", "check the UI ponta-a-ponta"
 - A unit test is green but the user reports a runtime / integration bug
   (form not submitting, redirect loop, modal not closing, toast still
   showing the wrong message)
-- The agent is about to claim a frontend task is done and the project
-  has Playwright already configured
 
 ### Decision tree before running anything
 
@@ -446,17 +442,6 @@ binary is small, the install is fast, and you stop paying the
   `process.env.E2E_USER` / `E2E_PASS` and document them in `.env.example`.
 - Do not start `obscura serve` and forget to kill it. Always use the
   `trap` pattern in the helper script.
-
-### Decision shortcut for the agent
-
-When the user says "rode os testes" or "valide o fluxo" on a frontend
-project, the agent should:
-
-1. Detect Playwright (`grep -q '"@playwright/test"' package.json`).
-2. Detect Obscura (`command -v obscura`).
-3. If both present → `npm run e2e:fast` (or equivalent).
-4. If only Playwright → `npm run e2e` and recommend installing Obscura.
-5. If neither → ask the user before scaffolding.
 
 ## Stealth Mode
 

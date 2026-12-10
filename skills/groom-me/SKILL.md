@@ -19,7 +19,7 @@ Run the moment a change would affect **what the software decides, allows, blocks
 - State transitions, status changes, or workflow steps.
 - Anything living in a `domain/`, `rules/`, `policy/`, or business layer.
 
-**Do NOT run** for pure refactors, renames, formatting, dependency bumps, logging, tests, or comments — anything that changes *how* the code is written but not *what it decides*. When you genuinely can't tell whether behavior changes, run.
+Skip it for pure refactors, renames, formatting, dependency bumps, logging, tests, or comments — anything that changes *how* the code is written but not *what it decides*. When you genuinely can't tell whether behavior changes, run.
 
 ## The core loop (inherited from grilling)
 
@@ -40,13 +40,7 @@ The person answering may not read code. Never quote code, variable names, or tec
 
 ### Speak the person's language
 
-Ask every question in the **person's own language**. There is no universal "locale" field to query — detect it from the context the harness gives you:
-
-- **Read the language the person is actually writing in** this conversation and mirror it. If they write in Portuguese, ask in Portuguese; in Spanish, ask in Spanish; and so on. This is the reliable signal across every agent (Claude Code, Codex, OpenCode, Cursor, …) — the harness surfaces the conversation, and you match it.
-- **Honor an explicit preference** if one is set in the agent's instructions or project config (e.g. a language rule in `CLAUDE.md` / `AGENTS.md`). An explicit instruction wins over the inferred language.
-- If the language is genuinely unclear, default to English and switch the moment the person replies in another language.
-
-The recommended answers and explanations go in that same language too — the whole point is that the person can answer comfortably.
+Ask, explain and recommend in the language the person writes in. A language rule in the agent's instructions (`CLAUDE.md`, `AGENTS.md`) wins over that.
 
 **Example**
 
@@ -62,8 +56,6 @@ Ask through the structured question mechanism of whatever agent you are running 
 - **Claude Code** → use the **AskUserQuestion** tool. One decision per call. Put your recommended answer first and label it "(Recommended)". The person can always choose "Other".
 - **Codex / OpenCode / Cursor / any other agent** → use that agent's native structured-choice or ask-the-user mechanism in the same way.
 - **No structured UI available** → ask in plain chat: one question, your recommended answer included, then wait.
-
-Keep it to one decision per round no matter which mechanism you use.
 
 ## After confirmation
 
