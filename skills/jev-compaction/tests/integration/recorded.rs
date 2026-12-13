@@ -4,14 +4,14 @@
 //! O rust-anything 1.5.1 rodou cada função da lib nos casos que ele mesmo gera e nos de
 //! `tests/recording/gen-inputs.mjs`, e guardou em `tests/fixtures/` o que ela devolveu ou se
 //! falhou. As funções que pedem um Jev ou um `fetch` foram gravadas pelo
-//! `tests/recording/harness.ts`, com os dois falsos. Cada caso volta aqui pelo [`replay`] e
+//! `tests/recording/harness.ts.txt`, com os dois falsos. Cada caso volta aqui pelo [`replay`] e
 //! precisa dar o mesmo resultado, comparado como o `diff` do rust-anything compara: os valores
 //! codificados com os marcadores dele, em que uma chave `undefined` não é uma chave ausente. Um
 //! caso que falhou na lib precisa falhar no porte, com qualquer mensagem.
 //!
 //! Para regravar, num clone da lib nesse commit, fora do repositório e com `npm ci`:
 //!
-//! 1. copie `harness.ts` para `harness/index.ts` do clone;
+//! 1. copie `harness.ts.txt` para `harness/index.ts` do clone;
 //! 2. `rust-anything bridge <clone> <unidade>` para `src/state.ts`, `src/request.ts`,
 //!    `src/compact.ts` e `harness/`;
 //! 3. `node --import=<clone>/node_modules/tsx/dist/loader.mjs --import=./no-network.mjs

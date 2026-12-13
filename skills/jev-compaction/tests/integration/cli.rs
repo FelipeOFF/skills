@@ -245,7 +245,7 @@ async fn bad_arguments_and_bad_input_exit_2() {
     assert_eq!(unknown.code, 2);
     assert!(unknown.stderr.contains("opção desconhecida"));
 
-    let threshold = run(&["--keep-threshold", "2"], "[]").await;
+    let threshold = run(&["--keep-threshold", "muito"], "[]").await;
     assert_eq!(threshold.code, 2);
 
     let not_json = run(&[], "{").await;
@@ -254,4 +254,57 @@ async fn bad_arguments_and_bad_input_exit_2() {
 
     let no_messages = run(&[], "{\"model\":\"x\"}").await;
     assert_eq!(no_messages.code, 2);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn patch_names_the_untouched_messages_by_index() {
+    let url = serve().await;
+    let input = request_body();
+
+    let run = run(
+        &["--url", &url, "--preserve-recent=1", "--patch", "-q"],
+        &input.to_string(),
+    )
+    .await;
+
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let out = run.json();
+    let messages = out["messages"].as_array().unwrap();
+    assert_eq!(messages[0], 0);
+    assert_eq!(messages[1], 1);
+    assert!(
+        messages[2]["content"][0]["content"]
+            .as_str()
+            .unwrap()
+            .ends_with("re-run the tool if needed]")
+    );
+    assert_eq!(messages[3], 3);
+    assert_eq!(messages[4], 4);
+    assert_eq!(out["report"]["applied"], true);
+    assert_eq!(out["report"]["decisions"][0]["toolUseId"], "toolu_a");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_patch_that_changes_nothing_lists_every_index() {
+    let url = closed_url().await;
+    let input = request_body();
+
+    let skipped = run(
+        &[
+            "--url",
+            &url,
+            "--preserve-recent=1",
+            "--patch",
+            "--keep-on-error",
+            "-q",
+        ],
+        &input.to_string(),
+    )
+    .await;
+
+    assert_eq!(skipped.code, 0, "{}", skipped.stderr);
+    let out = skipped.json();
+    assert_eq!(out["messages"], json!([0, 1, 2, 3, 4]));
+    assert_eq!(out["report"]["skipped"], "error");
+    assert_eq!(out["report"]["applied"], false);
 }

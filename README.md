@@ -44,7 +44,7 @@ A single home for all my agent skills — centralized so everything installs the
 ### AI agents
 | Skill | What it does |
 | ----- | ------------ |
-| [`jev-compaction`](./skills/jev-compaction/) | Compact an agent's transcript with TypeSafe's Jev: old tool calls it says no longer matter are dropped and long results truncated, everything else stays verbatim. Anthropic Messages, OpenAI Chat Completions or native format, as a CLI (`jev-compact`) or a Rust library. A Rust port of fast-jev-compaction. |
+| [`jev-compaction`](./skills/jev-compaction/) | Compact an agent's transcript with TypeSafe's Jev: old tool calls it says no longer matter are dropped and long results truncated, everything else stays verbatim. Anthropic Messages, OpenAI Chat Completions or native format, as a CLI (`jev-compact`), a Rust library, or a **Claude Code plugin** that replaces the summary of `/compact` and auto-compaction. A Rust port of fast-jev-compaction. |
 
 ### Automation & infra
 | Skill | What it does |
@@ -77,6 +77,15 @@ npx skills add FelipeOFF/skills --skill <skill-name> -a claude-code -a codex -y
 # Update or remove later
 npx skills update <skill-name>
 npx skills remove <skill-name>
+```
+
+### Claude Code plugins
+
+Some skills also ship as Claude Code plugins, listed in this repo's marketplace (`.claude-plugin/marketplace.json`):
+
+```bash
+claude plugin marketplace add FelipeOFF/skills
+claude plugin install jev-compaction@felipeoff-skills
 ```
 
 Each skill's own folder (linked in the catalog) carries its detailed write-up, bundled scripts, and skill-specific examples.

@@ -14,7 +14,12 @@ hash="$(
 root="$cache/$hash"
 bin="$root/bin/jev-compact"
 
-if [ ! -x "$bin" ]; then
+# Quem chama pelo Claude Code nem sempre herda o PATH do shell, onde o rustup põe o cargo.
+if ! command -v cargo >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ]; then
+  PATH="$HOME/.cargo/bin:$PATH"
+fi
+
+build() {
   if ! command -v cargo >/dev/null 2>&1; then
     echo "jev-compact: a primeira execução compila o binário e precisa do Rust 1.90+ (https://rustup.rs)." >&2
     exit 127
@@ -26,21 +31,41 @@ if [ ! -x "$bin" ]; then
     SDKROOT="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
     if [ -n "$SDKROOT" ]; then export SDKROOT; else unset SDKROOT; fi
   fi
-  mkdir -p "$cache"
   staging="$(mktemp -d "$cache/.build.XXXXXX")"
   # O build vai para uma pasta temporária: sem `--target-dir`, o cargo compilaria dentro da
   # pasta da skill e deixaria centenas de MB lá.
   target="$(mktemp -d "$cache/.target.XXXXXX")"
-  trap 'rm -rf "$staging" "$target"' EXIT
+  trap 'rm -rf "$staging" "$target"; rmdir "$lock" 2>/dev/null || true' EXIT
   cargo install --quiet --locked --path "$skill" --root "$staging" --target-dir "$target" \
     --bin jev-compact >&2
   rm -rf "$target"
-  # Outra execução pode ter terminado o mesmo build antes; a dela vale.
-  if [ ! -e "$root" ]; then
-    mv "$staging" "$root"
+  # Sob a trava: um resto sem o binário é de um build que não terminou.
+  rm -rf "$root"
+  mv "$staging" "$root"
+}
+
+if [ ! -x "$bin" ]; then
+  mkdir -p "$cache"
+  lock="$cache/.lock-$hash"
+  # Uma execução compila; as outras esperam por ela. Uma trava de mais de 15 minutos sobrou de
+  # um build interrompido.
+  waited=0
+  until mkdir "$lock" 2>/dev/null; do
+    if [ -n "$(find "$lock" -maxdepth 0 -mmin +15 2>/dev/null)" ]; then
+      rmdir "$lock" 2>/dev/null || true
+      continue
+    fi
+    if [ "$waited" -ge 900 ]; then
+      echo "jev-compact: outro build segura a trava $lock há 15 minutos." >&2
+      exit 1
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if [ ! -x "$bin" ]; then
+    build
   fi
-  # O exec abaixo não dispara o trap: limpa o que sobrou aqui.
-  rm -rf "$staging"
+  rmdir "$lock" 2>/dev/null || true
   trap - EXIT
 fi
 

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value};
 
-use super::{Format, FormatError, Others, parts_text};
+use super::{Entry, Format, FormatError, Others, parts_text};
 use crate::{CallAction, Message, Role, ToolResult, ToolUse, truncate_result};
 
 const FORMAT: &str = Format::Anthropic.as_str();
@@ -168,20 +168,20 @@ fn apply_blocks(
     (kept, changed)
 }
 
-pub(super) fn apply(
+pub(super) fn entries(
     original: &[Value],
     actions: &HashMap<String, CallAction>,
     head_chars: f64,
-) -> Vec<Value> {
-    let mut kept = Vec::with_capacity(original.len());
-    for message in original {
+) -> Vec<Entry> {
+    let mut out = Vec::with_capacity(original.len());
+    for (index, message) in original.iter().enumerate() {
         let Some(blocks) = message.get("content").and_then(Value::as_array) else {
-            kept.push(message.clone());
+            out.push(Entry::Same(index));
             continue;
         };
         let (blocks, changed) = apply_blocks(blocks, actions, head_chars);
         if !changed {
-            kept.push(message.clone());
+            out.push(Entry::Same(index));
             continue;
         }
         if !meaningful(&blocks) {
@@ -191,7 +191,7 @@ pub(super) fn apply(
         if let Some(object) = copy.as_object_mut() {
             object.insert("content".to_owned(), Value::Array(blocks));
         }
-        kept.push(copy);
+        out.push(Entry::Rebuilt(copy));
     }
-    kept
+    out
 }

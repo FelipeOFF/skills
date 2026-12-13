@@ -1,7 +1,7 @@
 [package]
 name = "jev-compaction"
 description = "Porte em Rust do fast-jev-compaction: o Jev decide quais tool calls antigas saem do histórico de um agente."
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.90"
 # Derivado do fast-jev-compaction (MIT); o aviso original fica em LICENSE-fast-jev-compaction.

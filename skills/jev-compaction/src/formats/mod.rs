@@ -5,11 +5,14 @@
 //! originais. O que a lib não vê (imagens, blocos de thinking, `cache_control`, campos extras)
 //! passa intacto, e uma mensagem que nenhuma ação tocou sai exatamente como entrou.
 //!
-//! - [`Format::Native`]: o formato da lib (`role`, `text`, `toolUses`, `toolResults`).
+//! - [`Format::Native`]: o formato da lib (`role`, `text`, `toolUses`, `toolResults`), que é o
+//!   `SessionMessage` do Claude Code: o `handle` e o `result` que o engine põe ficam na mensagem
+//!   que nada mudou, como no plugin original.
 //! - [`Format::Anthropic`]: o `messages` da Messages API, com blocos `tool_use` e `tool_result`.
 //! - [`Format::OpenAi`]: o `messages` da Chat Completions, com `tool_calls` e mensagens `tool`.
 
 mod anthropic;
+mod native;
 mod openai;
 
 use std::collections::HashMap;
@@ -17,8 +20,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::{
-    CallAction, CompactOptions, CompactResult, Message, apply_actions, collect_tool_calls,
-    resolve_options,
+    CallAction, CompactOptions, CompactResult, Message, collect_tool_calls, resolve_options,
 };
 
 /// O formato das mensagens de um transcript.
@@ -100,6 +102,15 @@ fn signal(message: &serde_json::Map<String, Value>) -> Option<Format> {
         })
 }
 
+/// Uma mensagem da saída da compactação.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    /// A mensagem original desta posição, intacta.
+    Same(usize),
+    /// Uma mensagem refeita, que entra no lugar da original.
+    Rebuilt(Value),
+}
+
 /// Um transcript num formato, com a visão da lib já montada.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transcript {
@@ -148,21 +159,50 @@ impl Transcript {
             .collect()
     }
 
+    /// As ações por `tool_use_id` que a compactação decidiu, só as que mudam alguma coisa.
+    pub fn actions(
+        &self,
+        result: &CompactResult,
+        options: &CompactOptions,
+    ) -> HashMap<String, CallAction> {
+        let ids = self.tool_use_ids(options);
+        result
+            .decisions
+            .iter()
+            .filter(|decision| decision.action != CallAction::Keep)
+            .filter_map(|decision| Some((ids.get(&decision.id)?.clone(), decision.action)))
+            .collect()
+    }
+
     /// As mensagens originais com as decisões da compactação aplicadas.
     pub fn apply(
         &self,
         result: &CompactResult,
         options: &CompactOptions,
     ) -> Result<Vec<Value>, FormatError> {
-        let ids = self.tool_use_ids(options);
-        let actions: HashMap<String, CallAction> = result
-            .decisions
-            .iter()
-            .filter(|decision| decision.action != CallAction::Keep)
-            .filter_map(|decision| Some((ids.get(&decision.id)?.clone(), decision.action)))
-            .collect();
         let head_chars = resolve_options(options).truncate_head_chars;
-        self.apply_actions(&actions, head_chars)
+        self.apply_actions(&self.actions(result, options), head_chars)
+    }
+
+    /// A saída da compactação como entradas: a posição de cada mensagem que fica intacta e as
+    /// mensagens refeitas por extenso. É o que cabe na saída de um hook quando o transcript não
+    /// cabe.
+    pub fn entries(&self, result: &CompactResult, options: &CompactOptions) -> Vec<Entry> {
+        let head_chars = resolve_options(options).truncate_head_chars;
+        self.entries_for(&self.actions(result, options), head_chars)
+    }
+
+    /// [`Transcript::entries`] a partir de ações por `tool_use_id`.
+    pub fn entries_for(
+        &self,
+        actions: &HashMap<String, CallAction>,
+        head_chars: f64,
+    ) -> Vec<Entry> {
+        match self.format {
+            Format::Native => native::entries(&self.original, actions, head_chars),
+            Format::Anthropic => anthropic::entries(&self.original, actions, head_chars),
+            Format::OpenAi => openai::entries(&self.original, actions, head_chars),
+        }
     }
 
     /// As mensagens originais com estas ações por `tool_use_id` aplicadas.
@@ -171,14 +211,14 @@ impl Transcript {
         actions: &HashMap<String, CallAction>,
         head_chars: f64,
     ) -> Result<Vec<Value>, FormatError> {
-        Ok(match self.format {
-            Format::Native => apply_actions(&self.messages, actions, head_chars)
-                .iter()
-                .map(native_value)
-                .collect(),
-            Format::Anthropic => anthropic::apply(&self.original, actions, head_chars),
-            Format::OpenAi => openai::apply(&self.original, actions, head_chars),
-        })
+        Ok(self
+            .entries_for(actions, head_chars)
+            .into_iter()
+            .map(|entry| match entry {
+                Entry::Same(index) => self.original[index].clone(),
+                Entry::Rebuilt(message) => message,
+            })
+            .collect())
     }
 }
 
@@ -197,11 +237,6 @@ fn native_messages(original: &[Value]) -> Result<Vec<Message>, FormatError> {
             })
         })
         .collect()
-}
-
-fn native_value(message: &Message) -> Value {
-    // Serializar um tipo só de strings, bools e `Value` não falha.
-    serde_json::to_value(message).unwrap_or(Value::Null)
 }
 
 /// O que uma parte que não é texto vira no texto de uma lista de partes.

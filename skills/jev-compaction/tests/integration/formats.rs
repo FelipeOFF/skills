@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use jev_compaction::formats::{Format, FormatError, Transcript, detect};
+use jev_compaction::formats::{Entry, Format, FormatError, Transcript, detect};
 use jev_compaction::{
     CallAction, CompactOptions, CompactionState, JevAsker, JevError, JevQuestions, JevResponse,
     compact,
@@ -206,14 +206,11 @@ async fn native_matches_what_the_lib_returns() {
         .unwrap();
     let out = transcript.apply(&result, &options()).unwrap();
 
-    assert_eq!(
-        out,
-        serde_json::to_value(&result.messages)
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .clone()
-    );
+    // O resultado refeito leva `isError: false`, como o `toSessionMessages` do plugin original o
+    // grava; a lib deixa a chave de fora quando ela não veio. O resto é o que a lib devolve.
+    let mut expected = serde_json::to_value(&result.messages).unwrap();
+    expected[2]["toolResults"][0]["isError"] = json!(false);
+    assert_eq!(Value::Array(out), expected);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -305,4 +302,91 @@ fn actions_apply_by_tool_use_id_without_a_compaction() {
         out.iter()
             .all(|message| message["tool_call_id"] != "call_c")
     );
+}
+
+/// Um transcript no formato que o hook `session.compact` do Claude Code recebe: cada mensagem
+/// com o `handle` do engine e cada call com o desfecho (`text`, `result`).
+fn session() -> Vec<Value> {
+    messages(json!([
+        { "role": "user", "text": "Fix the failing test.", "toolUses": [], "handle": "h0" },
+        { "role": "assistant", "text": "Reading both.", "handle": "h1", "toolUses": [
+            { "tool_use_id": "toolu_a", "tool": "Read", "input": { "file_path": "src/a.ts" },
+              "text": long_output(), "result": { "lines": 50 } },
+            { "tool_use_id": "toolu_b", "tool": "Grep", "input": { "pattern": "a" },
+              "text": "src/a.ts:1", "result": { "matches": 1 } }
+        ] },
+        { "role": "user", "text": "", "toolUses": [], "handle": "h2", "toolResults": [
+            { "tool_use_id": "toolu_a", "text": long_output(), "isError": false, "result": { "lines": 50 } },
+            { "tool_use_id": "toolu_b", "text": "src/a.ts:1", "isError": false, "result": { "matches": 1 } }
+        ] },
+        { "role": "assistant", "text": "", "handle": "h3", "toolUses": [
+            { "tool_use_id": "toolu_c", "tool": "Bash", "input": { "command": "npm test" },
+              "text": "FAIL", "isError": true }
+        ] },
+        { "role": "user", "text": "", "toolUses": [], "handle": "h4", "toolResults": [
+            { "tool_use_id": "toolu_c", "text": "FAIL", "isError": true }
+        ] },
+        { "role": "assistant", "text": "Done.", "toolUses": [], "handle": "h5" },
+        { "role": "user", "text": "thanks", "toolUses": [], "handle": "h6" }
+    ]))
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_keeps_the_engine_handle_on_untouched_messages() {
+    let input = session();
+    let transcript = Transcript::parse(None, input.clone()).unwrap();
+    assert_eq!(transcript.format(), Format::Native);
+    let result = compact(transcript.messages(), &verdicts(), &options())
+        .await
+        .unwrap();
+
+    let entries = transcript.entries(&result, &options());
+
+    // t1 (toolu_a) perde o resultado, t2 (toolu_b) e t3 (toolu_c) saem.
+    assert_eq!(entries[0], Entry::Same(0));
+    assert_eq!(
+        entries[1],
+        Entry::Rebuilt(json!({
+            "role": "assistant",
+            "text": "Reading both.",
+            "toolUses": [{
+                "tool_use_id": "toolu_a",
+                "tool": "Read",
+                "input": { "file_path": "src/a.ts" },
+                "text": result_text(&input[1]["toolUses"][0]["text"]),
+            }],
+        }))
+    );
+    let Entry::Rebuilt(results) = &entries[2] else {
+        panic!("{:?}", entries[2]);
+    };
+    assert!(results.get("handle").is_none());
+    assert_eq!(results["toolResults"].as_array().unwrap().len(), 1);
+    assert_eq!(results["toolResults"][0]["isError"], false);
+    assert!(results["toolResults"][0].get("result").is_none());
+    // As mensagens só da call removida saem; o resto fica com o handle.
+    assert_eq!(&entries[3..], &[Entry::Same(5), Entry::Same(6)]);
+    let out = transcript.apply(&result, &options()).unwrap();
+    assert_eq!(out[0]["handle"], "h0");
+    assert_eq!(out[3]["handle"], "h5");
+}
+
+/// O texto truncado que o plugin original grava para este resultado.
+fn result_text(full: &Value) -> String {
+    jev_compaction::truncate_result(full.as_str().unwrap(), false, 300.0)
+}
+
+#[test]
+fn an_untouched_block_keeps_its_fields_inside_a_rebuilt_message() {
+    let transcript = Transcript::parse(Some(Format::Native), session()).unwrap();
+    let actions = HashMap::from([("toolu_b".to_owned(), CallAction::DropCall)]);
+
+    let out = transcript.apply_actions(&actions, 300.0).unwrap();
+
+    // toolu_a fica como veio, com o `result`, dentro da mensagem refeita.
+    assert_eq!(out[1]["toolUses"].as_array().unwrap().len(), 1);
+    assert_eq!(out[1]["toolUses"][0], session()[1]["toolUses"][0]);
+    assert!(out[1].get("handle").is_none());
+    assert_eq!(out[2]["toolResults"][0], session()[2]["toolResults"][0]);
+    assert_eq!(out[3], session()[3]);
 }
