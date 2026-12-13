@@ -6,70 +6,152 @@ Compacta o histórico de um agente pelo Jev, o modelo da [TypeSafe](https://type
 
 ## Instalar
 
-```sh
-npx skills add FelipeOFF/skills --skill jev-compaction
-```
+Escolha pelo lugar onde vai usar:
 
-Requisitos:
+| Onde | O que entra | Seção |
+|---|---|---|
+| Claude Code | o plugin, que troca o resumo do `/compact` e da compactação automática, e a skill | [No Claude Code](#no-claude-code) |
+| Codex, Cursor, OpenCode e outros agentes | a skill e o `jev-compact` | [Em outros agentes](#em-outros-agentes) |
+| Seu programa ou o terminal | o binário ou a lib Rust | [Só o binário](#só-o-binário) e [Como lib](#como-lib) |
 
-- Rust 1.90+ com `cargo` (<https://rustup.rs>). A primeira execução de `scripts/jev-compact` compila o binário e o guarda em `~/.cache/jev-compaction/` (ou em `JEV_COMPACT_HOME`). As seguintes só o executam, e uma mudança no código da skill gera um build novo.
+Em todos os casos:
+
+- Rust 1.90+ com `cargo` (<https://rustup.rs>). A primeira execução compila o binário (cerca de dois minutos) e o guarda em `~/.cache/jev-compaction/`, ou em `JEV_COMPACT_HOME`. As seguintes só o executam, e uma atualização do código gera um build novo.
 - Uma chave da TypeSafe em `TYPESAFE_API_KEY`.
 
-Se preferir o binário no `PATH`:
+### No Claude Code
 
-```sh
-cargo install --locked --path <pasta da skill>
+**1. Ligue os hooks de função.** Eles ainda são early access. Ponha a variável no `env` do `~/.claude/settings.json`:
+
+```json
+{
+  "env": { "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1" }
+}
 ```
 
-## Plugin do Claude Code
+Ou exporte no shell antes de abrir o Claude Code: `export CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1`. Depois, feche e abra o Claude Code.
 
-A mesma pasta é um plugin do Claude Code que troca o resumo da compactação pela compactação do Jev, como o fast-jev-compaction faz, só que pelo binário Rust.
+**2. Instale.** Os dois jeitos gravam a mesma instalação, no escopo do usuário.
+
+Dentro do Claude Code, com o programa aberto, digite no prompt:
+
+```text
+/plugin marketplace add FelipeOFF/skills
+/plugin install jev-compaction@felipeoff-skills
+/reload-plugins
+```
+
+O `/reload-plugins` liga o plugin na sessão aberta. No Claude Code 2.1.275 ou mais novo, os dois primeiros comandos viram um: `/plugin install jev-compaction --marketplace FelipeOFF/skills`. O `/plugin` sem argumento abre a tela de plugins, e a aba Installed mostra o que está instalado.
+
+Fora do Claude Code, no terminal:
 
 ```sh
 claude plugin marketplace add FelipeOFF/skills
 claude plugin install jev-compaction@felipeoff-skills
+claude plugin list
 ```
 
-No Claude Code 2.1.275 ou mais novo, um passo só: `/plugin install jev-compaction --marketplace FelipeOFF/skills`.
+Vale a partir da próxima sessão que você abrir.
 
-Requisitos, além dos da skill:
+**3. A chave.** O plugin a procura na opção `apiKey`, em `TYPESAFE_API_KEY` no ambiente e no `env` das settings, nessa ordem.
 
-- `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1` no ambiente ou no `env` das settings: os hooks de função ainda são early access.
-- A chave pela opção `apiKey` do plugin, por `TYPESAFE_API_KEY` no ambiente ou pelo `env` das settings, nessa ordem.
+#### Opções
 
-O que ele faz:
+São as do fast-jev-compaction, com os mesmos nomes e padrões:
 
-| Hook | Efeito |
-|---|---|
-| `session.compact` | No `/compact` e na compactação automática do engine, devolve as mensagens originais, menos o que o Jev mandou tirar, sem resumo. Volta ao resumo nativo se o Jev falhar, se faltar a chave, se o histórico não couber ou se a redução ficar abaixo de `minReductionRatio`. |
-| `turn.complete` | Pede a compactação quando o contexto passa de `compactAtPercent`. Só em sessão interativa: no `-p`, o engine só compacta pelo `/compact`. |
-| `session.start` | Compila o binário se ele ainda não existe. Se a primeira compactação chegar antes do fim do build (cerca de dois minutos), ela espera. |
+| Opção | Padrão | Efeito |
+|---|---:|---|
+| `keepThreshold` | `0.5` | probabilidade mínima para manter a call ou o resultado |
+| `preserveRecentMessages` | `6` | mensagens mais novas que nunca mudam |
+| `compactAtPercent` | `60` | percentual do contexto que dispara a compactação automática |
+| `minReductionRatio` | `0.25` | abaixo desta redução, fica o resumo nativo |
+| `maxStateTokens` | `25000` | teto do histórico mandado ao Jev |
+| `maxRequestTokens` | `30000` | teto de cada request ao Jev |
+| `truncateHeadChars` | `300` | cabeça que fica de um resultado truncado |
+| `model` | `jev-latest` | modelo do Jev |
+| `apiKey` | | a chave da TypeSafe, guardada como segredo |
 
-As opções (`claude plugin configure jev-compaction@felipeoff-skills`) são as do fast-jev-compaction, com os mesmos nomes e padrões:
+Dentro do Claude Code: `/plugin configure jev-compaction@felipeoff-skills`.
 
-| Opção | Padrão |
-|---|---:|
-| `keepThreshold` | `0.5` |
-| `preserveRecentMessages` | `6` |
-| `compactAtPercent` | `60` |
-| `minReductionRatio` | `0.25` |
-| `maxStateTokens` | `25000` |
-| `maxRequestTokens` | `30000` |
-| `truncateHeadChars` | `300` |
-| `model` | `jev-latest` |
+Fora, no terminal:
 
-O hook manda o transcript ao `jev-compact` pelo stdin e recebe só o patch (`--patch`): o índice de cada mensagem que fica intacta e as mensagens refeitas. A mensagem intacta volta como o objeto do engine, com o `handle`, e o Claude Code a mantém inteira, com imagens e thinking. O patch fica muito abaixo do limite de 4 MiB da saída do `$.process.run`.
+```sh
+# Mostra as opções e quais estão definidas.
+claude plugin configure jev-compaction@felipeoff-skills
 
-### Trocar o fast-jev-compaction
+# Grava valores; as opções que ficam de fora mantêm o valor.
+echo '{"compactAtPercent": "70", "keepThreshold": "0.4"}' \
+  | claude plugin configure jev-compaction@felipeoff-skills --values-stdin
+
+# Ou já na instalação.
+claude plugin install jev-compaction@felipeoff-skills --config compactAtPercent=70
+```
+
+Reinicie o Claude Code depois de mudar uma opção.
+
+#### Atualizar
+
+Dentro do Claude Code: `/plugin`, aba Installed. Fora, no terminal:
+
+```sh
+claude plugin marketplace update felipeoff-skills
+claude plugin update jev-compaction@felipeoff-skills
+```
+
+A atualização vale depois de reiniciar o Claude Code. O build novo do binário roda na primeira sessão.
+
+#### Trocar o fast-jev-compaction
 
 Os dois respondem ao mesmo `session.compact`; deixe só um ligado.
+
+Dentro do Claude Code:
+
+```text
+/plugin disable fast-jev-compaction@fast-jev-compaction
+/plugin install jev-compaction@felipeoff-skills
+/reload-plugins
+```
+
+Fora, no terminal:
 
 ```sh
 claude plugin disable fast-jev-compaction@fast-jev-compaction
 claude plugin install jev-compaction@felipeoff-skills
 ```
 
-Se você mudou opções do fast-jev-compaction, repita no `jev-compaction@felipeoff-skills`: elas ficam guardadas por plugin. Para voltar, `claude plugin disable jev-compaction@felipeoff-skills` e `claude plugin enable fast-jev-compaction@fast-jev-compaction`.
+Se você mudou opções do fast-jev-compaction, repita no `jev-compaction@felipeoff-skills`: elas ficam guardadas por plugin. Para voltar, desligue o `jev-compaction@felipeoff-skills` e ligue o `fast-jev-compaction@fast-jev-compaction`, com `/plugin disable` e `/plugin enable` dentro ou com `claude plugin disable` e `claude plugin enable` fora.
+
+#### O que ele faz
+
+| Hook | Efeito |
+|---|---|
+| `session.compact` | No `/compact` e na compactação automática do engine, devolve as mensagens originais, menos o que o Jev mandou tirar, sem resumo. Volta ao resumo nativo se o Jev falhar, se faltar a chave, se o histórico não couber ou se a redução ficar abaixo de `minReductionRatio`. |
+| `turn.complete` | Pede a compactação quando o contexto passa de `compactAtPercent`. Só em sessão interativa: no `claude -p`, o engine só compacta pelo `/compact`. |
+| `session.start` | Compila o binário se ele ainda não existe. Se a primeira compactação chegar antes do fim do build, ela espera. |
+
+O hook manda o transcript ao `jev-compact` pelo stdin e recebe só o patch (`--patch`): o índice de cada mensagem que fica intacta e as mensagens refeitas. A mensagem intacta volta como o objeto do engine, com o `handle`, e o Claude Code a mantém inteira, com imagens e thinking. O patch fica muito abaixo do limite de 4 MiB da saída do `$.process.run`.
+
+### Em outros agentes
+
+Fora do Claude Code, a pasta entra como skill pelo [`skills`](https://github.com/vercel-labs/skills):
+
+```sh
+# No projeto atual, escolhendo os agentes na hora.
+npx skills add FelipeOFF/skills --skill jev-compaction
+
+# Global, em agentes específicos, sem perguntas.
+npx skills add FelipeOFF/skills --skill jev-compaction --global -a codex -a cursor -y
+```
+
+O agente usa a skill quando você pede para compactar um transcript, e ela chama o `scripts/jev-compact`. A skill não troca o contexto da sessão em andamento: isso só o plugin do Claude Code faz. No Claude Code, o `npx skills add` instala só a skill, sem o plugin.
+
+### Só o binário
+
+Para chamar o `jev-compact` do seu programa ou do terminal sem um agente, rode o lançador da pasta (`scripts/jev-compact`), que compila na primeira vez, ou instale o binário no `PATH`:
+
+```sh
+cargo install --locked --path <pasta da skill>
+```
 
 ## Usar
 
