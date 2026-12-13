@@ -138,5 +138,5 @@ A mesma pasta é um plugin do Claude Code. Os hooks dele chamam o `jev-compact` 
 - `turn.complete`: pede a compactação quando o contexto passa de `compactAtPercent` (60%). Só funciona em sessão interativa: no `-p`, o engine não deixa um hook compactar fora do `/compact`.
 - `session.start`: compila o binário, se ele ainda não existe, para a primeira compactação não esperar o build.
 
-Instalação e troca do fast-jev-compaction estão no [README](./README.md#plugin-do-claude-code).
+Instalação e troca do fast-jev-compaction estão no [README](./README.md#no-claude-code).
 

@@ -55,7 +55,18 @@ A single home for all my agent skills — centralized so everything installs the
 
 ## Install
 
-Everything installs through the [`skills`](https://github.com/vercel-labs/skills) CLI via `npx` — no clone, no global setup required.
+There are two ways in, depending on what you need:
+
+| What | Where it works | How |
+|---|---|---|
+| **Skill** | Any agent: Claude Code, Codex, Cursor, OpenCode and the rest of the [`skills`](https://github.com/vercel-labs/skills) ecosystem | `npx skills add`, from a terminal |
+| **Claude Code plugin** | Claude Code only. Plugins add hooks a skill cannot, like replacing how a session compacts | `/plugin` inside Claude Code, or `claude plugin` from a terminal |
+
+A plugin from this repo also carries its skill, so in Claude Code you install one or the other, not both.
+
+### Skills, in any agent
+
+Run these in a terminal. No clone and no global setup required.
 
 ```bash
 # See every skill in this repo first
@@ -81,12 +92,35 @@ npx skills remove <skill-name>
 
 ### Claude Code plugins
 
-Some skills also ship as Claude Code plugins, listed in this repo's marketplace (`.claude-plugin/marketplace.json`):
+This repo is also a Claude Code plugin marketplace, `felipeoff-skills` (`.claude-plugin/marketplace.json`). Plugins in it:
+
+| Plugin | What it does |
+| ------ | ------------ |
+| [`jev-compaction`](./skills/jev-compaction/README.md#no-claude-code) | Replaces the summary of `/compact` and auto-compaction with Jev compaction. Needs `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1`, Rust and a TypeSafe key. |
+
+Inside Claude Code, with a session open, type at the prompt:
+
+```text
+/plugin marketplace add FelipeOFF/skills
+/plugin install jev-compaction@felipeoff-skills
+/reload-plugins
+```
+
+`/reload-plugins` turns the plugin on in the open session. `/plugin` with no argument opens the plugin screen, where the Installed tab lists what is installed.
+
+Outside Claude Code, from a terminal (applies from the next session):
 
 ```bash
 claude plugin marketplace add FelipeOFF/skills
 claude plugin install jev-compaction@felipeoff-skills
+
+# Update or remove later (restart Claude Code to apply)
+claude plugin marketplace update felipeoff-skills
+claude plugin update jev-compaction@felipeoff-skills
+claude plugin uninstall jev-compaction@felipeoff-skills
 ```
+
+Each plugin's own README covers its requirements and options.
 
 Each skill's own folder (linked in the catalog) carries its detailed write-up, bundled scripts, and skill-specific examples.
 
