@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::{Format, FormatError, Others, parts_text};
+use super::{Entry, Format, FormatError, Others, parts_text};
 use crate::{CallAction, Message, Role, ToolResult, ToolUse, truncate_result};
 
 const FORMAT: &str = Format::OpenAi.as_str();
@@ -151,9 +151,16 @@ fn assistant_meaningful(message: &Value) -> bool {
         || !crate::js::is_blank(&content_text(message, Others::Mark))
 }
 
-fn apply_assistant(message: &Value, actions: &HashMap<String, CallAction>) -> Option<Value> {
+/// O que uma ação faz com uma mensagem: nada, refaz ou tira.
+enum Change {
+    Same,
+    Rebuilt(Value),
+    Dropped,
+}
+
+fn apply_assistant(message: &Value, actions: &HashMap<String, CallAction>) -> Change {
     let Some(calls) = message.get("tool_calls").and_then(Value::as_array) else {
-        return Some(message.clone());
+        return Change::Same;
     };
     let dropped = |call: &Value| {
         call.get("id")
@@ -162,7 +169,7 @@ fn apply_assistant(message: &Value, actions: &HashMap<String, CallAction>) -> Op
             == Some(&CallAction::DropCall)
     };
     if !calls.iter().any(dropped) {
-        return Some(message.clone());
+        return Change::Same;
     }
     let kept: Vec<Value> = calls
         .iter()
@@ -177,49 +184,55 @@ fn apply_assistant(message: &Value, actions: &HashMap<String, CallAction>) -> Op
             object.insert("tool_calls".to_owned(), Value::Array(kept));
         }
     }
-    assistant_meaningful(&copy).then_some(copy)
+    if assistant_meaningful(&copy) {
+        Change::Rebuilt(copy)
+    } else {
+        Change::Dropped
+    }
 }
 
-fn apply_tool(
-    message: &Value,
-    actions: &HashMap<String, CallAction>,
-    head_chars: f64,
-) -> Option<Value> {
+fn apply_tool(message: &Value, actions: &HashMap<String, CallAction>, head_chars: f64) -> Change {
     let action = message
         .get("tool_call_id")
         .and_then(Value::as_str)
         .and_then(|id| actions.get(id));
     match action {
-        Some(CallAction::DropCall) => None,
+        Some(CallAction::DropCall) => Change::Dropped,
         Some(CallAction::DropResult) => {
             let text = content_text(message, Others::Mark);
             let cut = truncate_result(&text, false, head_chars);
             if cut == text {
-                return Some(message.clone());
+                return Change::Same;
             }
             let mut copy = message.clone();
             if let Some(object) = copy.as_object_mut() {
                 object.insert("content".to_owned(), Value::String(cut));
             }
-            Some(copy)
+            Change::Rebuilt(copy)
         }
-        _ => Some(message.clone()),
+        _ => Change::Same,
     }
 }
 
-pub(super) fn apply(
+pub(super) fn entries(
     original: &[Value],
     actions: &HashMap<String, CallAction>,
     head_chars: f64,
-) -> Vec<Value> {
+) -> Vec<Entry> {
     original
         .iter()
-        .filter_map(
-            |message| match message.get("role").and_then(Value::as_str) {
+        .enumerate()
+        .filter_map(|(index, message)| {
+            let change = match message.get("role").and_then(Value::as_str) {
                 Some("assistant") => apply_assistant(message, actions),
                 Some("tool") => apply_tool(message, actions, head_chars),
-                _ => Some(message.clone()),
-            },
-        )
+                _ => Change::Same,
+            };
+            match change {
+                Change::Same => Some(Entry::Same(index)),
+                Change::Rebuilt(message) => Some(Entry::Rebuilt(message)),
+                Change::Dropped => None,
+            }
+        })
         .collect()
 }

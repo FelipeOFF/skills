@@ -6,7 +6,7 @@ use std::io::{self, Read as _, Write as _};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use jev_compaction::formats::{Format, Transcript};
+use jev_compaction::formats::{Entry, Format, Transcript};
 use jev_compaction::{
     CompactOptions, CompactResult, HttpTransport, JevClient, JevClientOptions, compact,
 };
@@ -30,7 +30,7 @@ Formato:
 
 Compactação (padrões da lib entre parênteses):
   --goal <texto>                a tarefa em andamento (os três últimos prompts)
-  --keep-threshold <0..1>       probabilidade mínima para manter (0.5)
+  --keep-threshold <n>          probabilidade mínima para manter (0.5)
   --preserve-recent <n>         mensagens mais novas que nunca mudam (6)
   --max-state-tokens <n>        teto do histórico mandado ao Jev (25000)
   --max-request-tokens <n>      teto de cada request ao Jev (30000)
@@ -47,6 +47,9 @@ Saída:
   -o, --output <arquivo>        escreve o transcript no arquivo em vez do stdout
   --report <arquivo|->          grava as decisões e as estatísticas em JSON (- é o stderr)
   --plan                        escreve só o relatório no stdout, sem o transcript
+  --patch                       escreve {messages, report} no stdout: em messages, o índice
+                                de cada mensagem da entrada que fica intacta ou a mensagem
+                                refeita por extenso (para quem guarda a entrada, como um hook)
   --keep-on-error               se o Jev falhar, devolve a entrada intacta e sai com 0
   --pretty                      JSON indentado
   -q, --quiet                   sem o resumo no stderr
@@ -55,6 +58,18 @@ Saída:
 Saída 0: compactou ou devolveu intacto. 1: o Jev falhou. 2: argumento ou entrada inválida.
 ";
 
+/// O que sai no stdout (ou no `--output`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Emit {
+    /// O transcript compactado, no formato da entrada.
+    #[default]
+    Transcript,
+    /// Só o relatório.
+    Plan,
+    /// As entradas (índice da mensagem intacta ou mensagem refeita) e o relatório.
+    Patch,
+}
+
 /// Para onde e como sai o resultado.
 #[derive(Debug, Default)]
 struct Output {
@@ -62,8 +77,7 @@ struct Output {
     file: Option<String>,
     /// O arquivo do relatório; `-` é o stderr.
     report: Option<String>,
-    /// Só o relatório no stdout, sem o transcript.
-    plan: bool,
+    emit: Emit,
     pretty: bool,
     quiet: bool,
 }
@@ -164,7 +178,7 @@ fn set(args: &mut Args, flag: &str, value: String) -> Result<(), String> {
             };
         }
         "--goal" => options.goal = Some(value),
-        "--keep-threshold" => options.keep_threshold = Some(fraction(flag, &value)?),
+        "--keep-threshold" => options.keep_threshold = Some(number(flag, &value)?),
         "--preserve-recent" => options.preserve_recent_messages = Some(number(flag, &value)?),
         "--max-state-tokens" => options.max_state_tokens = Some(number(flag, &value)?),
         "--max-request-tokens" => options.max_request_tokens = Some(number(flag, &value)?),
@@ -186,7 +200,8 @@ fn parse_args(raw: impl IntoIterator<Item = String>) -> Result<Command, String> 
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
-            "--plan" => args.output.plan = true,
+            "--plan" => args.output.emit = Emit::Plan,
+            "--patch" => args.output.emit = Emit::Patch,
             "--keep-on-error" => args.keep_on_error = true,
             "--pretty" => args.output.pretty = true,
             "-q" | "--quiet" => args.output.quiet = true,
@@ -417,19 +432,57 @@ fn note(args: &Args, line: &str) {
     }
 }
 
-/// O que sai no fim: o transcript (ou o relatório, com `--plan`) e o relatório à parte.
-fn emit(args: &Args, transcript: Value, report: &Value) -> Result<(), Failure> {
+/// Todas as mensagens da entrada, intactas.
+fn untouched(transcript: &Transcript) -> Vec<Entry> {
+    (0..transcript.original().len()).map(Entry::Same).collect()
+}
+
+/// As entradas como a saída `--patch` as escreve: o índice ou a mensagem refeita.
+fn patch_value(entries: Vec<Entry>) -> Value {
+    Value::Array(
+        entries
+            .into_iter()
+            .map(|entry| match entry {
+                Entry::Same(index) => Value::from(index),
+                Entry::Rebuilt(message) => message,
+            })
+            .collect(),
+    )
+}
+
+/// O que sai no fim, pelo `Emit`, e o relatório à parte.
+fn emit(
+    args: &Args,
+    envelope: Envelope,
+    transcript: &Transcript,
+    entries: Vec<Entry>,
+    report: Value,
+) -> Result<(), Failure> {
     if let Some(target) = &args.output.report {
-        write_to(Some(target), &to_json(report, args.output.pretty))?;
+        write_to(Some(target), &to_json(&report, args.output.pretty))?;
     }
-    let main = if args.output.plan {
-        report
-    } else {
-        &transcript
+    let main = match args.output.emit {
+        Emit::Plan => report,
+        Emit::Patch => {
+            let mut out = Map::new();
+            out.insert("messages".to_owned(), patch_value(entries));
+            out.insert("report".to_owned(), report);
+            Value::Object(out)
+        }
+        Emit::Transcript => {
+            let messages = entries
+                .into_iter()
+                .map(|entry| match entry {
+                    Entry::Same(index) => transcript.original()[index].clone(),
+                    Entry::Rebuilt(message) => message,
+                })
+                .collect();
+            envelope.join(messages)
+        }
     };
     write_to(
         args.output.file.as_deref(),
-        &to_json(main, args.output.pretty),
+        &to_json(&main, args.output.pretty),
     )
 }
 
@@ -450,8 +503,7 @@ async fn execute(args: &Args) -> Result<(), Failure> {
                 &format!("jev-compact: {message}; transcript devolvido intacto"),
             );
             let report = report(&transcript, args, None, Some("error"), Some(&message));
-            let original = envelope.join(transcript.original().to_vec());
-            return emit(args, original, &report);
+            return emit(args, envelope, &transcript, untouched(&transcript), report);
         }
         Err(error) => return Err(Failure::Jev(error.to_string())),
     };
@@ -463,12 +515,10 @@ async fn execute(args: &Args) -> Result<(), Failure> {
             args.min_reduction * 100.0
         )
     });
-    let messages = if skipped.is_some() {
-        transcript.original().to_vec()
+    let entries = if skipped.is_some() {
+        untouched(&transcript)
     } else {
-        transcript
-            .apply(&result, &args.options)
-            .map_err(|error| Failure::Input(error.to_string()))?
+        transcript.entries(&result, &args.options)
     };
     note(
         args,
@@ -481,7 +531,7 @@ async fn execute(args: &Args) -> Result<(), Failure> {
         skipped.as_ref().map(|_| "below_min_reduction"),
         None,
     );
-    emit(args, envelope.join(messages), &report)
+    emit(args, envelope, &transcript, entries, report)
 }
 
 #[tokio::main(flavor = "current_thread")]

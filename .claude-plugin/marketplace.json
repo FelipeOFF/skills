@@ -1,0 +1,16 @@
+{
+  "name": "felipeoff-skills",
+  "owner": {
+    "name": "FelipeOFF",
+    "url": "https://github.com/FelipeOFF"
+  },
+  "plugins": [
+    {
+      "name": "jev-compaction",
+      "source": "./skills/jev-compaction",
+      "description": "Compactação literal guiada pelo Jev para as sessões do Claude Code, pelo porte em Rust do fast-jev-compaction.",
+      "version": "0.2.0",
+      "license": "MIT"
+    }
+  ]
+}
