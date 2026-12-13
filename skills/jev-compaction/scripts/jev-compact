@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Roda o jev-compact da skill. Na primeira execução (e depois de cada mudança no código), compila
+# o binário com o cargo e o guarda em ~/.cache/jev-compaction/<hash>/bin; as seguintes só o
+# executam. JEV_COMPACT_HOME troca a pasta do cache.
+set -euo pipefail
+
+skill="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cache="${JEV_COMPACT_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/jev-compaction}"
+
+hash="$(
+  cd "$skill"
+  find Cargo.toml Cargo.lock src -type f | LC_ALL=C sort | xargs cat | shasum -a 256 | cut -c1-16
+)"
+root="$cache/$hash"
+bin="$root/bin/jev-compact"
+
+if [ ! -x "$bin" ]; then
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "jev-compact: a primeira execução compila o binário e precisa do Rust 1.90+ (https://rustup.rs)." >&2
+    exit 127
+  fi
+  echo "jev-compact: compilando na primeira execução (leva um ou dois minutos)..." >&2
+  # No macOS, o `xcrun` sem `--sdk` pode escolher o SDK do Command Line Tools, mais novo que o
+  # linker do Xcode ativo; o SDK do próprio Xcode fecha o par.
+  if [ "$(uname -s)" = Darwin ] && [ -z "${SDKROOT:-}" ]; then
+    SDKROOT="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+    if [ -n "$SDKROOT" ]; then export SDKROOT; else unset SDKROOT; fi
+  fi
+  mkdir -p "$cache"
+  staging="$(mktemp -d "$cache/.build.XXXXXX")"
+  # O build vai para uma pasta temporária: sem `--target-dir`, o cargo compilaria dentro da
+  # pasta da skill e deixaria centenas de MB lá.
+  target="$(mktemp -d "$cache/.target.XXXXXX")"
+  trap 'rm -rf "$staging" "$target"' EXIT
+  cargo install --quiet --locked --path "$skill" --root "$staging" --target-dir "$target" \
+    --bin jev-compact >&2
+  rm -rf "$target"
+  # Outra execução pode ter terminado o mesmo build antes; a dela vale.
+  if [ ! -e "$root" ]; then
+    mv "$staging" "$root"
+  fi
+  # O exec abaixo não dispara o trap: limpa o que sobrou aqui.
+  rm -rf "$staging"
+  trap - EXIT
+fi
+
+exec "$bin" "$@"
