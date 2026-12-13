@@ -1,0 +1,73 @@
+[package]
+name = "jev-compaction"
+description = "Porte em Rust do fast-jev-compaction: o Jev decide quais tool calls antigas saem do histórico de um agente."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+# Derivado do fast-jev-compaction (MIT); o aviso original fica em LICENSE-fast-jev-compaction.
+license = "MIT"
+repository = "https://github.com/FelipeOFF/skills"
+publish = false
+
+[lib]
+name = "jev_compaction"
+path = "src/lib.rs"
+
+[[bin]]
+name = "jev-compact"
+path = "src/main.rs"
+required-features = ["cli"]
+
+[features]
+default = ["cli"]
+# O binário `jev-compact`; quem usa só a lib desliga com `default-features = false`.
+cli = ["dep:tokio"]
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+indexmap = { version = "2", features = ["serde"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "system-proxy"] }
+serde = { version = "1", features = ["derive"] }
+# A ordem das chaves e o parse exato dos números reproduzem o JSON.stringify e o JSON.parse da lib.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt"], optional = true }
+
+[dev-dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync"] }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+await_holding_lock = "warn"
+await_holding_refcell_ref = "warn"
+significant_drop_tightening = "warn"
+significant_drop_in_scrutinee = "warn"
+rc_mutex = "warn"
+mutex_atomic = "warn"
+exit = "warn"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+module_name_repetitions = "allow"
+similar_names = "allow"
+struct_field_names = "allow"
+option_if_let_else = "allow"
+needless_pass_by_value = "allow"
+implicit_hasher = "allow"

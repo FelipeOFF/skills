@@ -2,7 +2,7 @@
 
 A single home for all my agent skills — centralized so everything installs the same way, from one place. Built to work with **Claude Code, Codex, OpenCode, Cursor**, and every other agent supported by the open [`skills`](https://github.com/vercel-labs/skills) ecosystem.
 
-**18 skills**, installable one by one — you only ever load what the current task needs.
+**19 skills**, installable one by one — you only ever load what the current task needs.
 
 ## Catalog
 
@@ -40,6 +40,11 @@ A single home for all my agent skills — centralized so everything installs the
 | [`render-plans-to-html`](./skills/render-plans-to-html/) | Render Markdown plans, specs, and reviews into one self-contained interactive HTML dashboard. |
 | [`timeline-generator`](./skills/timeline-generator/) | Build and maintain a live drag-and-drop Gantt HTML timeline from any task source (Jira, Linear, GSD, plain text). |
 | [`md-to-pdf`](./skills/md-to-pdf/) | Convert Markdown files to styled PDF with theme support. |
+
+### AI agents
+| Skill | What it does |
+| ----- | ------------ |
+| [`jev-compaction`](./skills/jev-compaction/) | Compact an agent's transcript with TypeSafe's Jev: old tool calls it says no longer matter are dropped and long results truncated, everything else stays verbatim. Anthropic Messages, OpenAI Chat Completions or native format, as a CLI (`jev-compact`) or a Rust library. A Rust port of fast-jev-compaction. |
 
 ### Automation & infra
 | Skill | What it does |
