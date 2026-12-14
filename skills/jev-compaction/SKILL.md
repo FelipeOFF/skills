@@ -135,7 +135,7 @@ let compacted = transcript.apply(&result, &options)?; // no formato original
 A mesma pasta é um plugin do Claude Code. Os hooks dele chamam o `jev-compact` pelo `$.process.run`, porque o ambiente dos hooks não tem Node nem WebAssembly. O comportamento é o do plugin fast-jev-compaction 0.3.0, com as mesmas opções:
 
 - `session.compact`: no `/compact` e na compactação automática do engine, devolve as mensagens originais, menos o que o Jev mandou tirar. Se o Jev falhar, se faltar a chave, se o histórico não couber ou se a redução ficar abaixo de `minReductionRatio` (25%), volta ao resumo nativo.
-- `turn.complete`: pede a compactação quando o contexto passa de `compactAtPercent` (60%). Só funciona em sessão interativa: no `-p`, o engine não deixa um hook compactar fora do `/compact`.
+- `turn.complete`: pede a compactação quando o contexto passa de `compactAtPercent` (60%). Só em sessão interativa: no app desktop, no `-p` e no SDK, o engine não deixa um hook compactar fora do `/compact`, e o hook não tenta. Ali o mesmo limiar sai de `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=60` no `env` das settings, e a compactação automática do engine passa pelo Jev.
 - `session.start`: compila o binário, se ele ainda não existe, para a primeira compactação não esperar o build.
 
 Instalação e troca do fast-jev-compaction estão no [README](./README.md#no-claude-code).

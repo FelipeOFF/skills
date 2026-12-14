@@ -9,7 +9,7 @@
       "name": "jev-compaction",
       "source": "./skills/jev-compaction",
       "description": "Compactação literal guiada pelo Jev para as sessões do Claude Code, pelo porte em Rust do fast-jev-compaction.",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "license": "MIT"
     }
   ]
