@@ -126,8 +126,20 @@ Se você mudou opções do fast-jev-compaction, repita no `jev-compaction@felipe
 | Hook | Efeito |
 |---|---|
 | `session.compact` | No `/compact` e na compactação automática do engine, devolve as mensagens originais, menos o que o Jev mandou tirar, sem resumo. Volta ao resumo nativo se o Jev falhar, se faltar a chave, se o histórico não couber ou se a redução ficar abaixo de `minReductionRatio`. |
-| `turn.complete` | Pede a compactação quando o contexto passa de `compactAtPercent`. Só em sessão interativa: no `claude -p`, o engine só compacta pelo `/compact`. |
+| `turn.complete` | Pede a compactação quando o contexto passa de `compactAtPercent`. Só em sessão interativa: no app desktop, no `claude -p` e no SDK, o engine recusa a compactação pedida por um hook, e o hook fica quieto. Para o mesmo limiar ali, veja [No app desktop e no SDK](#no-app-desktop-e-no-sdk). |
 | `session.start` | Compila o binário se ele ainda não existe. Se a primeira compactação chegar antes do fim do build, ela espera. |
+
+#### No app desktop e no SDK
+
+O app desktop roda o Claude Code pelo SDK, sem sessão interativa, como o `claude -p`. Ali o `turn.complete` não pede a compactação, mas a compactação automática do engine passa pelo `session.compact` e é feita pelo Jev do mesmo jeito. Para ela começar no mesmo ponto que na CLI, ponha o limiar do engine no `env` do `~/.claude/settings.json`, com o mesmo valor de `compactAtPercent`:
+
+```json
+{
+  "env": { "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "60" }
+}
+```
+
+A variável vale também na CLI: o engine compacta aos 60% antes do `turn.complete` pedir, sempre pelo Jev. Vale a partir da próxima sessão.
 
 O hook manda o transcript ao `jev-compact` pelo stdin e recebe só o patch (`--patch`): o índice de cada mensagem que fica intacta e as mensagens refeitas. A mensagem intacta volta como o objeto do engine, com o `handle`, e o Claude Code a mantém inteira, com imagens e thinking. O patch fica muito abaixo do limite de 4 MiB da saída do `$.process.run`.
 

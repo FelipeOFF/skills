@@ -1,6 +1,6 @@
 {
   "name": "jev-compaction",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Compactação literal guiada pelo Jev para as sessões do Claude Code, pelo porte em Rust do fast-jev-compaction.",
   "author": {
     "name": "FelipeOFF",

@@ -261,12 +261,29 @@ function notify(
   $.ui.toast(text, { timeoutMs: 15_000 });
 }
 
+/**
+ * Se o `turn.complete` deve pedir a compactação. Fora de uma sessão interativa (`claude -p`, o
+ * SDK, o app desktop), o engine recusa o `$.session.compact()` de um hook: ali quem compacta no
+ * limiar é o próprio engine, com `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`, e passa pelo `session.compact`.
+ */
+export function shouldRequestCompaction(state: {
+  isInteractive: boolean;
+  compacting: boolean;
+  percent: number | undefined;
+  compactAtPercent: number;
+}): boolean {
+  return state.isInteractive && !state.compacting && (state.percent ?? 0) >= state.compactAtPercent;
+}
+
 export const register: Register = (on: On, options: PluginOptions) => {
   const configured = resolveHookConfig(options);
   let compacting = false;
+  // Lido no session.start, que roda de novo a cada reload do módulo.
+  let isInteractive = true;
 
   // Compila o binário cedo, se ele ainda não existe, para a primeira compactação não esperar.
   on('session.start', async ($, event, next) => {
+    isInteractive = event.isInteractive;
     $.process
       .run(['/usr/bin/env', 'bash', `${$.plugin.root}/scripts/jev-compact`, '--version'], {
         timeoutMs: RUN_TIMEOUT_MS,
@@ -303,16 +320,23 @@ export const register: Register = (on: On, options: PluginOptions) => {
       return next(event);
     }
   }).catch(async ($, event, next) => {
-    // O que escapar do handler acima também cai no resumo nativo, nunca numa compactação quebrada.
-    $.ui.log('volta ao resumo nativo (erro inesperado no hook)');
+    // Com `next.called`, quem falhou foi o resumo nativo, que o engine já relata; o `next` aqui
+    // devolve a mesma falha sem rodá-lo de novo. O resto também cai no resumo nativo.
+    if (!next.called) $.ui.log('volta ao resumo nativo (erro inesperado no hook)');
     return next(event);
   });
 
   on('turn.complete', async ($, event: TurnCompleteInput, next) => {
-    if (compacting) return next(event);
+    if (!isInteractive || compacting) return next(event);
     try {
       const { context } = await $.session.usage();
-      if ((context.percent ?? 0) < configured.compactAtPercent) return next(event);
+      const state = {
+        isInteractive,
+        compacting,
+        percent: context.percent,
+        compactAtPercent: configured.compactAtPercent,
+      };
+      if (!shouldRequestCompaction(state)) return next(event);
       compacting = true;
       await $.session.compact();
     } catch (error) {

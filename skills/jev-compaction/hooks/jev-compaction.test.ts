@@ -9,6 +9,7 @@ import {
   decisionLogLines,
   RUN_TIMEOUT_MS,
   resolveHookConfig,
+  shouldRequestCompaction,
   summarize,
   type Report,
   type RunInit,
@@ -189,5 +190,21 @@ describe('log', () => {
       'decisões: t1:Read:drop_result/call=0.90/result=0.10',
     ]);
     expect(decisionLogLines(report({ decisions: [] }))).toEqual(['decisões: (nenhuma)']);
+  });
+});
+
+describe('turn.complete', () => {
+  const base = { isInteractive: true, compacting: false, percent: 61, compactAtPercent: 60 };
+
+  test('pede a compactação no limiar de uma sessão interativa', async () => {
+    expect(shouldRequestCompaction(base)).toBe(true);
+    expect(shouldRequestCompaction({ ...base, percent: 60 })).toBe(true);
+    expect(shouldRequestCompaction({ ...base, percent: 59 })).toBe(false);
+    expect(shouldRequestCompaction({ ...base, percent: undefined })).toBe(false);
+  });
+
+  test('não pede no headless nem com uma compactação em andamento', async () => {
+    expect(shouldRequestCompaction({ ...base, isInteractive: false, percent: 99 })).toBe(false);
+    expect(shouldRequestCompaction({ ...base, compacting: true, percent: 99 })).toBe(false);
   });
 });
